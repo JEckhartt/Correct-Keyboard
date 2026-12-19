@@ -1,8 +1,13 @@
 import SwiftUI
 import KeyboardCore
 
-private let store = UserDefaults(suiteName: KeyboardSettings.appGroup) ?? .standard
+/// The app's OWN defaults. The App Group is only used for our own file (see SettingsFile),
+/// because sideloading tools may give every app the same group.
+private let store = UserDefaults.standard
 private let appSettings = KeyboardSettings(defaults: store)
+private let sharedFile: SettingsFile? = FileManager.default
+    .containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier())
+    .map(SettingsFile.init(container:))
 
 struct ContentView: View {
     private typealias Key = KeyboardSettings.Key
@@ -20,7 +25,7 @@ struct ContentView: View {
     @AppStorage(Key.languages, store: store) private var languagesRaw = "nl,en"
     @AppStorage(Key.resetLexiconToken, store: store) private var resetToken = 0
 
-    @AppStorage(KeyboardSettings.Key.keyboardSeenAt, store: store) private var keyboardSeenAt = 0.0
+    @State private var keyboardSeenAt = 0.0
 
     @State private var testText = ""
     @State private var confirmReset = false
@@ -39,13 +44,20 @@ struct ContentView: View {
             }
             .navigationTitle("Correct")
         }
-        .onAppear {
-            store.set(Date().timeIntervalSince1970, forKey: "appSeenAt")
-            // Settings saved by an older build carry no timestamp yet.
-            if store.double(forKey: KeyboardSettings.Key.modifiedAt) == 0 { appSettings.touch() }
-        }
+        .onAppear(perform: sync)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in sync() }
         // Every change gets a timestamp, so the keyboard knows the app's copy is newer.
-        .onChange(of: fingerprint) { _ in appSettings.touch() }
+        .onChange(of: fingerprint) { _ in
+            appSettings.touch()
+            sync()
+        }
+    }
+
+    /// Picks up changes made in the keyboard and hands ours over.
+    private func sync() {
+        guard let sharedFile else { return }
+        let contents = appSettings.sync(with: sharedFile, heartbeat: KeyboardSettings.Key.appSeenAt)
+        keyboardSeenAt = (contents[KeyboardSettings.Key.keyboardSeenAt] as? Double) ?? 0
     }
 
     private var fingerprint: String {

@@ -261,24 +261,40 @@ final class LexiconTests: XCTestCase {
         XCTAssertTrue(UserLexicon(storageURL: url).isLearned("fietsenmaker"))
     }
 
-    func testSettingsSyncNewestWins() {
-        let app = UserDefaults(suiteName: "app-\(UUID().uuidString)")!
-        let keyboard = UserDefaults(suiteName: "kb-\(UUID().uuidString)")!
-        let appSettings = KeyboardSettings(defaults: app)
-        let kbSettings = KeyboardSettings(defaults: keyboard)
+    func testSettingsSyncThroughOwnFileNewestWins() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = SettingsFile(container: dir)
+        XCTAssertTrue(file.url.path.hasSuffix("nl.correct.keyboard/settings.plist"))
 
-        kbSettings.numberRow = false
+        let app = KeyboardSettings(defaults: UserDefaults(suiteName: "app-\(UUID().uuidString)")!)
+        let keyboard = KeyboardSettings(defaults: UserDefaults(suiteName: "kb-\(UUID().uuidString)")!)
+
+        keyboard.numberRow = false
         Thread.sleep(forTimeInterval: 0.01)
-        appSettings.numberRow = true            // the app changed last
-        XCTAssertFalse(KeyboardSettings.syncNewer(from: keyboard, into: app))
-        XCTAssertTrue(KeyboardSettings.syncNewer(from: app, into: keyboard))
-        XCTAssertTrue(kbSettings.numberRow)
+        app.numberRow = true                       // the app changed last
+        app.sync(with: file, heartbeat: KeyboardSettings.Key.appSeenAt)
+        let seen = keyboard.sync(with: file, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
+        XCTAssertTrue(keyboard.numberRow)
+        XCTAssertNotNil(seen[KeyboardSettings.Key.appSeenAt])
 
         Thread.sleep(forTimeInterval: 0.01)
-        kbSettings.barMode = .hidden             // now the keyboard changed last
-        XCTAssertTrue(KeyboardSettings.syncNewer(from: keyboard, into: app))
-        XCTAssertEqual(appSettings.barMode, .hidden)
-        XCTAssertTrue(appSettings.numberRow)
+        keyboard.barMode = .hidden                 // now the keyboard changed last
+        keyboard.sync(with: file, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
+        let fromFile = app.sync(with: file, heartbeat: KeyboardSettings.Key.appSeenAt)
+        XCTAssertEqual(app.barMode, .hidden)
+        XCTAssertTrue(app.numberRow)
+        XCTAssertNotNil(fromFile[KeyboardSettings.Key.keyboardSeenAt])
+
+        // Only our own folder exists in the container.
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["nl.correct.keyboard"])
+    }
+
+    func testAppGroupFromProvisioningProfile() {
+        let profile = Data(("garbage\u{0}\u{1}<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>"
+            + "<key>Entitlements</key><dict><key>com.apple.security.application-groups</key>"
+            + "<array><string>group.com.signer.shared</string></array></dict></dict></plist>\u{0}trailer").utf8)
+        XCTAssertEqual(AppGroup.groups(inProfile: profile), ["group.com.signer.shared"])
+        XCTAssertEqual(AppGroup.groups(inProfile: Data("nothing".utf8)), [])
     }
 
     func testSettingsLanguageCycle() {

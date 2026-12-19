@@ -7,25 +7,10 @@ public enum SuggestionBarMode: String, CaseIterable, Codable, Sendable {
     case hidden
 }
 
-/// Keyboard settings. The keyboard keeps its own copy (always readable, also
-/// without Full Access) and syncs it with the app through an App Group when it can:
-/// whichever side changed last wins.
+/// Keyboard settings, stored in the app's or keyboard's OWN UserDefaults (never the
+/// App Group's shared defaults, which other apps signed with the same group may use).
+/// App and keyboard exchange them through one file of our own: see `SettingsFile`.
 public final class KeyboardSettings {
-    /// Change this together with the entitlements files.
-    public static let defaultAppGroup = "group.nl.correct.keyboard"
-
-    /// The App Group this build is actually signed with. Sideloading tools such as
-    /// AltStore re-sign with a different group and list it under `ALTAppGroups`.
-    public static func appGroupIdentifier(bundle: Bundle = .main) -> String {
-        if let groups = bundle.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
-           let first = groups.first(where: { $0.hasPrefix(defaultAppGroup) }) ?? groups.first {
-            return first
-        }
-        return defaultAppGroup
-    }
-
-    public static var appGroup: String { appGroupIdentifier() }
-
     public enum Key {
         public static let autocorrect = "autocorrect"
         public static let suggestions = "suggestions"
@@ -42,8 +27,9 @@ public final class KeyboardSettings {
         public static let resetLexiconToken = "resetLexiconToken"
         /// When any setting last changed, to decide which copy is newer.
         public static let modifiedAt = "modifiedAt"
-        /// Written by the keyboard so the app can show it is connected.
+        /// Heartbeats in the shared file, so each side can show the other is connected.
         public static let keyboardSeenAt = "keyboardSeenAt"
+        public static let appSeenAt = "appSeenAt"
 
         /// Everything that is synced between app and keyboard.
         public static let synced = [autocorrect, suggestions, barMode, grammar, grammarAutoApply, autoCapitalize,
@@ -51,21 +37,46 @@ public final class KeyboardSettings {
                                     resetLexiconToken]
     }
 
-    /// Copies all synced settings from `source` into `target` when `source` changed more recently.
-    /// Returns true when something was copied.
-    @discardableResult
-    public static func syncNewer(from source: UserDefaults, into target: UserDefaults) -> Bool {
-        let sourceTime = source.double(forKey: Key.modifiedAt)
-        guard sourceTime > target.double(forKey: Key.modifiedAt) else { return false }
+    /// The synced settings plus their timestamp, as written to the shared file.
+    public func snapshot() -> [String: Any] {
+        var result: [String: Any] = [Key.modifiedAt: defaults.double(forKey: Key.modifiedAt)]
         for key in Key.synced {
-            if let value = source.object(forKey: key) {
-                target.set(value, forKey: key)
-            } else {
-                target.removeObject(forKey: key)
-            }
+            if let value = defaults.object(forKey: key) { result[key] = value }
         }
-        target.set(sourceTime, forKey: Key.modifiedAt)
+        return result
+    }
+
+    /// Takes over `snapshot` when it is newer than what we have. Returns true when it did.
+    @discardableResult
+    public func apply(_ snapshot: [String: Any]) -> Bool {
+        let theirs = (snapshot[Key.modifiedAt] as? Double) ?? 0
+        guard theirs > defaults.double(forKey: Key.modifiedAt) else { return false }
+        for key in Key.synced {
+            if let value = snapshot[key] { defaults.set(value, forKey: key) }
+        }
+        defaults.set(theirs, forKey: Key.modifiedAt)
         return true
+    }
+
+    /// Two-way sync with the shared file: whichever side changed last wins.
+    /// `heartbeat` (keyboardSeenAt / appSeenAt) is stamped into the file so the other side can tell we exist.
+    /// Returns the file's contents after syncing.
+    @discardableResult
+    public func sync(with file: SettingsFile, heartbeat: String? = nil) -> [String: Any] {
+        var contents = file.load() ?? [:]
+        apply(contents)
+        let mine = defaults.double(forKey: Key.modifiedAt)
+        var changed = false
+        if mine > ((contents[Key.modifiedAt] as? Double) ?? 0) {
+            for (key, value) in snapshot() { contents[key] = value }
+            changed = true
+        }
+        if let heartbeat {
+            contents[heartbeat] = Date().timeIntervalSince1970
+            changed = true
+        }
+        if changed { file.save(contents) }
+        return contents
     }
 
     /// Marks the settings as changed now.
@@ -80,8 +91,8 @@ public final class KeyboardSettings {
 
     public let defaults: UserDefaults
 
-    public init(defaults: UserDefaults? = UserDefaults(suiteName: KeyboardSettings.appGroupIdentifier())) {
-        self.defaults = defaults ?? .standard
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.defaults.register(defaults: [
             Key.autocorrect: true,
             Key.suggestions: true,

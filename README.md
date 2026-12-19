@@ -69,6 +69,16 @@ Instellen kan op twee plekken:
 
 Wie het laatst iets wijzigde wint; beide kanten worden gesynchroniseerd zodra het toetsenbord opent.
 
+### Opslag en de App Group
+
+Sideload-tools (zoals KravaSign) geven vaak al je apps dezelfde App Group. Daarom:
+
+- App en toetsenbord bewaren alles in hun **eigen** opslag (eigen UserDefaults, eigen Application Support).
+  Er wordt geen SwiftData of Core Data gebruikt.
+- In de App Group komt alleen één eigen bestand: `nl.correct.keyboard/settings.plist`. Niets anders in de
+  groep wordt gelezen, gewijzigd of verwijderd, en de gedeelde UserDefaults van de groep worden niet gebruikt.
+- Welke App Group de installatie echt heeft, leest de app uit het meegeleverde provisioning profile.
+
 ## Privacy
 
 Het toetsenbord maakt geen netwerkverbindingen. *Volledige toegang* is alleen nodig

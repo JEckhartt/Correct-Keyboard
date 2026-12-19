@@ -166,28 +166,28 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Settings and appearance
 
-    /// The App Group, which only works with Full Access and when the install kept the entitlement.
-    private var sharedDefaults: UserDefaults? {
-        hasFullAccess ? UserDefaults(suiteName: KeyboardSettings.appGroup) : nil
+    /// Our own settings file in the App Group container. Needs Full Access; nil otherwise.
+    /// Only `nl.correct.keyboard/settings.plist` is ever touched there.
+    private var sharedFile: SettingsFile? {
+        guard hasFullAccess,
+              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier())
+        else { return nil }
+        return SettingsFile(container: container)
     }
 
     /// Two-way sync with the app: whichever side changed last wins.
     private func syncWithApp() {
-        guard let shared = sharedDefaults else {
+        guard let file = sharedFile else {
             syncedWithApp = false
             return
         }
-        KeyboardSettings.syncNewer(from: shared, into: settings.defaults)
-        KeyboardSettings.syncNewer(from: settings.defaults, into: shared)
-        shared.set(Date().timeIntervalSince1970, forKey: KeyboardSettings.Key.keyboardSeenAt)
-        // The app has written here before: the group is really shared.
-        syncedWithApp = shared.double(forKey: KeyboardSettings.Key.modifiedAt) > 0
-            && shared.object(forKey: "appSeenAt") != nil
+        let contents = settings.sync(with: file, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
+        syncedWithApp = contents[KeyboardSettings.Key.appSeenAt] != nil
     }
 
     private func pushSettingsToApp() {
-        guard let shared = sharedDefaults else { return }
-        KeyboardSettings.syncNewer(from: settings.defaults, into: shared)
+        guard let file = sharedFile else { return }
+        settings.sync(with: file)
     }
 
     private func loadSettings() {
