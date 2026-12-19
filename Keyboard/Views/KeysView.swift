@@ -161,6 +161,12 @@ final class KeysView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // iOS lays the keyboard out inside its slide-up animation. Without this, freshly made keys
+        // animate from a zero frame and show stretched for a moment.
+        UIView.performWithoutAnimation { layoutKeys() }
+    }
+
+    private func layoutKeys() {
         guard !layout.rows.isEmpty, bounds.width > 0 else { return }
         let unit = (bounds.width - 2 * sidePadding) / CGFloat(KeyboardLayout.unitsPerRow)
         let rowUnit = (bounds.height - topPadding - bottomPadding) / CGFloat(layout.totalHeight)

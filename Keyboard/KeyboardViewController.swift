@@ -123,6 +123,13 @@ final class KeyboardViewController: UIInputViewController {
         height.priority = UILayoutPriority(999)
         height.isActive = true
         heightConstraint = height
+
+        // Build the real keyboard now, so the very first frame already has the right
+        // height and keys (instead of a placeholder that jumps when it appears).
+        loadSettings()
+        page = startingPage()
+        rebuild()
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
