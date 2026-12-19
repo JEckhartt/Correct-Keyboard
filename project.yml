@@ -1,0 +1,76 @@
+name: Correct
+options:
+  bundleIdPrefix: nl.correct
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Fill in your Apple Developer Team ID (or pick it in Xcode › Signing & Capabilities).
+    DEVELOPMENT_TEAM: ""
+
+packages:
+  KeyboardCore:
+    path: Packages/KeyboardCore
+
+targets:
+  Correct:
+    type: application
+    platform: iOS
+    sources: [App]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Correct
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: App/Correct.entitlements
+      properties:
+        com.apple.security.application-groups: [group.nl.correct.keyboard]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: nl.correct.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - package: KeyboardCore
+      - target: CorrectKeyboard
+        embed: true
+
+  CorrectKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard]
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Correct
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: nl-NL
+            # Only used for shared settings and haptics. The keyboard never goes online.
+            RequestsOpenAccess: true
+    entitlements:
+      path: Keyboard/CorrectKeyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.nl.correct.keyboard]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: nl.correct.app.keyboard
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - package: KeyboardCore

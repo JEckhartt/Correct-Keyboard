@@ -1,0 +1,637 @@
+import UIKit
+import KeyboardCore
+
+/// Root view. Adopting UIInputViewAudioFeedback lets key clicks follow the
+/// user's system "Keyboard clicks" setting.
+final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
+    var enableInputClicksWhenVisible: Bool { true }
+}
+
+final class KeyboardViewController: UIInputViewController {
+    // MARK: Collaborators
+    private let settings = KeyboardSettings()
+    private let spell = TextCheckerSpellProvider()
+    private lazy var lexicon = UserLexicon(storageURL: KeyboardViewController.lexiconURL)
+    private lazy var engine = SuggestionEngine(spell: spell, lexicon: lexicon)
+    private let grammar = GrammarChecker()
+    private let feedback = Feedback()
+
+    // MARK: Views
+    private let strip = SuggestionStripView()
+    private let keysView = KeysView()
+    private let emojiPanel = EmojiPanelView()
+    private let grammarPill = UIButton(type: .custom)
+    private var heightConstraint: NSLayoutConstraint?
+    private var stripHeightConstraint: NSLayoutConstraint?
+
+    // MARK: State
+    private var language: KeyboardLanguage = .dutch
+    private var page: KeyboardPage = .letters
+    private var shift: ShiftState = .off
+    private var shiftIsAutomatic = false
+    private var lastShiftTap: CFTimeInterval = 0
+    private var lastSpaceTap: CFTimeInterval = 0
+    private var theme: Theme = .light
+    private var showingEmoji = false
+
+    /// Lets one backspace undo the last autocorrection.
+    private var lastAutocorrection: (original: String, replacement: String, separator: String)?
+    private var pendingGrammarFix: GrammarFix?
+    private var pendingFixSeparator = " "
+    /// A space we added after a tapped suggestion; punctuation typed next replaces it.
+    private var spaceWasAutoInserted = false
+    /// After undoing a correction, the restored word must not be corrected again.
+    private var suppressAutocorrectOnce = false
+    private var currentResult = SuggestionResult.empty
+    private var wordsSinceSave = 0
+
+    private static let localLanguageKey = "localCurrentLanguage"
+    private static let seenResetTokenKey = "seenLexiconResetToken"
+
+    private static var lexiconURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Correct", isDirectory: true)
+            .appendingPathComponent("lexicon.json")
+    }
+
+    private var proxy: UITextDocumentProxy { textDocumentProxy }
+
+    // MARK: - Lifecycle
+
+    override func loadView() {
+        view = KeyboardRootView(frame: .zero, inputViewStyle: .default)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        keysView.delegate = self
+        strip.delegate = self
+        emojiPanel.delegate = self
+        emojiPanel.isHidden = true
+
+        for sub in [strip, keysView, emojiPanel] as [UIView] {
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(sub)
+        }
+        grammarPill.isHidden = true
+        grammarPill.layer.cornerRadius = 14
+        grammarPill.layer.cornerCurve = .continuous
+        grammarPill.layer.shadowOpacity = 0.25
+        grammarPill.layer.shadowRadius = 5
+        grammarPill.layer.shadowOffset = CGSize(width: 0, height: 2)
+        grammarPill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        grammarPill.titleLabel?.font = Theme.roundedFont(size: 15, weight: .semibold)
+        grammarPill.addTarget(self, action: #selector(grammarPillTapped), for: .touchUpInside)
+        grammarPill.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(grammarPill)
+
+        let stripHeight = strip.heightAnchor.constraint(equalToConstant: SuggestionStripView.compactHeight)
+        stripHeightConstraint = stripHeight
+        NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: view.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stripHeight,
+
+            keysView.topAnchor.constraint(equalTo: strip.bottomAnchor),
+            keysView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            keysView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            keysView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            emojiPanel.topAnchor.constraint(equalTo: view.topAnchor),
+            emojiPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            emojiPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            emojiPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            grammarPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            grammarPill.topAnchor.constraint(equalTo: keysView.topAnchor, constant: 2),
+            grammarPill.heightAnchor.constraint(equalToConstant: 28)
+        ])
+
+        let height = view.heightAnchor.constraint(equalToConstant: 250)
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+        heightConstraint = height
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        loadSettings()
+        page = startingPage()
+        shift = .off
+        showEmoji(false)
+        rebuild()
+        refresh()
+        feedback.prepare()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        lexicon.save()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        rebuild()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { _ in self.updateHeight() })
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        rebuild()
+        refresh()
+    }
+
+    override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        lastAutocorrection = nil
+        refresh()
+    }
+
+    // MARK: - Settings and appearance
+
+    private func loadSettings() {
+        let local = UserDefaults.standard.string(forKey: Self.localLanguageKey).flatMap(KeyboardLanguage.init(rawValue:))
+        language = hasFullAccess ? settings.currentLanguage : (local ?? settings.currentLanguage)
+        if !settings.languages.contains(language) { language = settings.languages[0] }
+
+        feedback.hasFullAccess = hasFullAccess
+        feedback.hapticsEnabled = settings.haptics
+        feedback.soundsEnabled = settings.sounds
+
+        let token = settings.resetLexiconToken
+        if token != UserDefaults.standard.integer(forKey: Self.seenResetTokenKey) {
+            lexicon.reset()
+            UserDefaults.standard.set(token, forKey: Self.seenResetTokenKey)
+        }
+        stripHeightConstraint?.constant = stripIsVisible ? SuggestionStripView.compactHeight : 0
+        strip.isHidden = !stripIsVisible
+    }
+
+    private var stripIsVisible: Bool { settings.suggestions && settings.barMode == .compact }
+
+    private var isNumericField: Bool {
+        switch proxy.keyboardType ?? .default {
+        case .numberPad, .decimalPad, .phonePad, .asciiCapableNumberPad, .numbersAndPunctuation: return true
+        default: return false
+        }
+    }
+
+    /// Autocorrection is off where it would be harmful: URLs, e-mail addresses, numbers,
+    /// or fields that explicitly ask for it.
+    private var autocorrectActive: Bool {
+        guard settings.autocorrect, proxy.autocorrectionType != .no, !isNumericField else { return false }
+        switch proxy.keyboardType ?? .default {
+        case .URL, .emailAddress: return false
+        default: return true
+        }
+    }
+
+    private var suggestionsActive: Bool {
+        settings.suggestions && proxy.autocorrectionType != .no && !isNumericField
+    }
+
+    private var grammarActive: Bool { settings.grammar && autocorrectActive }
+
+    private func startingPage() -> KeyboardPage { isNumericField ? .numbers : .letters }
+
+    private func currentTheme() -> Theme {
+        if proxy.keyboardAppearance == .dark { return .dark }
+        return traitCollection.userInterfaceStyle == .dark ? .dark : .light
+    }
+
+    private func rebuild() {
+        theme = currentTheme()
+        view.backgroundColor = theme.background
+        strip.apply(theme: theme)
+        emojiPanel.apply(theme: theme)
+        let layout = LayoutBuilder.build(language: language,
+                                         page: page,
+                                         numberRow: settings.numberRow,
+                                         showGlobe: needsInputModeSwitchKey)
+        keysView.update(layout: layout, theme: theme)
+        updateDisplay()
+        updateHeight()
+    }
+
+    private func updateHeight() {
+        let compact = traitCollection.verticalSizeClass == .compact
+        let rowHeight: CGFloat
+        if traitCollection.userInterfaceIdiom == .pad {
+            rowHeight = compact ? 62 : 70
+        } else {
+            rowHeight = compact ? 38 : 53
+        }
+        let strip = showingEmoji ? 0 : (stripHeightConstraint?.constant ?? 0)
+        let keys = CGFloat(max(keysView.layout.totalHeight, 4)) * rowHeight + 5
+        heightConstraint?.constant = strip + keys
+    }
+
+    private func updateDisplay() {
+        var display = KeysDisplay()
+        display.shift = page == .letters ? shift : .off
+        display.spaceTitle = settings.languages.count > 1 ? "‹ \(language.displayName) ›" : language.displayName
+        if !stripIsVisible, autocorrectActive {
+            display.spacePreview = currentResult.autocorrection
+        }
+        let appearance = returnKeyAppearance()
+        display.returnTitle = appearance.title
+        display.returnIsPrimary = appearance.primary
+        keysView.apply(display)
+    }
+
+    private func returnKeyAppearance() -> (title: String?, primary: Bool) {
+        let words: [KeyboardLanguage: [UIReturnKeyType: String]] = [
+            .dutch: [.go: "Ga", .search: "Zoek", .google: "Zoek", .yahoo: "Zoek", .send: "Stuur", .done: "Klaar",
+                     .next: "Volgende", .join: "Doe mee", .route: "Route", .`continue`: "Verder", .emergencyCall: "Nood"],
+            .english: [.go: "Go", .search: "Search", .google: "Search", .yahoo: "Search", .send: "Send", .done: "Done",
+                       .next: "Next", .join: "Join", .route: "Route", .`continue`: "Continue", .emergencyCall: "SOS"],
+            .german: [.go: "Los", .search: "Suchen", .google: "Suchen", .yahoo: "Suchen", .send: "Senden", .done: "Fertig",
+                      .next: "Weiter", .join: "Beitreten", .route: "Route", .`continue`: "Weiter", .emergencyCall: "Notruf"],
+            .french: [.go: "Aller", .search: "Chercher", .google: "Chercher", .yahoo: "Chercher", .send: "Envoyer", .done: "OK",
+                      .next: "Suivant", .join: "Rejoindre", .route: "Itinéraire", .`continue`: "Continuer", .emergencyCall: "SOS"]
+        ]
+        let type = proxy.returnKeyType ?? .default
+        guard let title = words[language]?[type] else { return (nil, false) }
+        return (title, type != .next)
+    }
+
+    // MARK: - Refresh
+
+    private func refresh() {
+        updateAutoShift()
+        refreshSuggestions()
+        updateDisplay()
+    }
+
+    private func refreshSuggestions() {
+        var result = SuggestionResult.empty
+        if suggestionsActive || (!stripIsVisible && autocorrectActive) {
+            let context = TextContext(textBeforeCursor: proxy.documentContextBeforeInput)
+            result = engine.suggestions(for: context,
+                                        language: language,
+                                        autocorrect: autocorrectActive && !suppressAutocorrectOnce)
+        }
+        if let fix = pendingGrammarFix {
+            result.slots[1] = Suggestion(text: fix.replacement, kind: .grammar(fix), isPrimary: true)
+        }
+        currentResult = result
+        strip.update(slots: suggestionsActive || pendingGrammarFix != nil ? result.slots : [nil, nil, nil])
+
+        if !stripIsVisible, let fix = pendingGrammarFix {
+            grammarPill.setTitle("✓ \(fix.replacement)", for: .normal)
+            grammarPill.backgroundColor = theme.grammar
+            grammarPill.setTitleColor(.white, for: .normal)
+            grammarPill.isHidden = showingEmoji
+        } else {
+            grammarPill.isHidden = true
+        }
+    }
+
+    private func updateAutoShift() {
+        guard page == .letters, shift != .locked else { return }
+        let wanted = shouldAutoCapitalize()
+        if wanted && shift == .off {
+            shift = .once
+            shiftIsAutomatic = true
+        } else if !wanted && shift == .once && shiftIsAutomatic {
+            shift = .off
+        }
+    }
+
+    private func shouldAutoCapitalize() -> Bool {
+        guard settings.autoCapitalize else { return false }
+        let before = proxy.documentContextBeforeInput ?? ""
+        switch proxy.autocapitalizationType ?? .sentences {
+        case .none:
+            return false
+        case .allCharacters:
+            return true
+        case .words:
+            return before.isEmpty || before.last?.isWhitespace == true
+        case .sentences:
+            let context = TextContext(textBeforeCursor: before)
+            return context.currentWord.isEmpty && context.isSentenceStart
+        @unknown default:
+            return false
+        }
+    }
+
+    // MARK: - Typing
+
+    private func insertCharacter(_ key: String) {
+        clearPendingGrammar()
+        let isLetterPage = page == .letters
+        let text = shift != .off && isLetterPage ? key.uppercased() : key
+        let isPunctuation = key.count == 1 && ".,!?;:".contains(key)
+
+        if isPunctuation {
+            if spaceWasAutoInserted, proxy.documentContextBeforeInput?.hasSuffix(" ") == true {
+                proxy.deleteBackward()
+            }
+            finishWord(separator: punctuation(text))
+        } else {
+            lastAutocorrection = nil
+            proxy.insertText(text)
+        }
+        spaceWasAutoInserted = false
+        suppressAutocorrectOnce = suppressAutocorrectOnce && !isPunctuation
+        if shift == .once { shift = .off }
+        if !isLetterPage && key == "'" {
+            page = .letters
+            rebuild()
+        }
+        refresh()
+    }
+
+    /// French typography: narrow no-break space before ? ! : ;
+    private func punctuation(_ mark: String) -> String {
+        guard language.spacesBeforeHighPunctuation, "?!:;".contains(mark),
+              let previous = proxy.documentContextBeforeInput?.last, previous.isLetter || previous.isNumber else { return mark }
+        return "\u{202F}" + mark
+    }
+
+    /// Ends the current word with `separator`, autocorrecting and grammar-checking it.
+    private func finishWord(separator: String) {
+        let context = TextContext(textBeforeCursor: proxy.documentContextBeforeInput)
+        let word = context.currentWord
+        var finalWord = word
+
+        if !word.isEmpty, autocorrectActive, !suppressAutocorrectOnce,
+           let correction = engine.autocorrection(for: word, language: language) {
+            replaceCurrentWord(word, with: correction)
+            lastAutocorrection = (word, correction, separator)
+            finalWord = correction
+        } else {
+            lastAutocorrection = nil
+        }
+        suppressAutocorrectOnce = false
+        proxy.insertText(separator)
+
+        guard !finalWord.isEmpty else { return }
+        learn(finalWord, after: context.previousWord)
+        checkGrammar(context.textBeforeWord + finalWord, separator: separator)
+    }
+
+    private func replaceCurrentWord(_ word: String, with replacement: String) {
+        for _ in 0..<word.count { proxy.deleteBackward() }
+        proxy.insertText(replacement)
+    }
+
+    private func learn(_ word: String, after previous: String?) {
+        guard suggestionsActive else { return }
+        lexicon.record(word: word, previous: previous)
+        wordsSinceSave += 1
+        if wordsSinceSave >= 25 {
+            lexicon.save()
+            wordsSinceSave = 0
+        }
+    }
+
+    private func checkGrammar(_ text: String, separator: String) {
+        guard grammarActive, let fix = grammar.check(text, language: language) else { return }
+        if fix.autoApply || settings.grammarAutoApply {
+            apply(fix, separator: separator)
+        } else {
+            pendingGrammarFix = fix
+            pendingFixSeparator = separator
+        }
+    }
+
+    private func apply(_ fix: GrammarFix, separator: String) {
+        let before = proxy.documentContextBeforeInput ?? ""
+        guard before.hasSuffix(fix.original + separator) else {
+            clearPendingGrammar()
+            return
+        }
+        for _ in 0..<(fix.original.count + separator.count) { proxy.deleteBackward() }
+        proxy.insertText(fix.replacement + separator)
+        lastAutocorrection = nil
+        clearPendingGrammar()
+    }
+
+    private func clearPendingGrammar() {
+        pendingGrammarFix = nil
+        grammarPill.isHidden = true
+    }
+
+    private func handleSpace() {
+        clearPendingGrammar()
+        let now = CACurrentMediaTime()
+        let before = proxy.documentContextBeforeInput ?? ""
+        if settings.doubleSpacePeriod, now - lastSpaceTap < 0.45, before.hasSuffix(" "),
+           let previous = before.dropLast().last, previous.isLetter || previous.isNumber {
+            proxy.deleteBackward()
+            proxy.insertText(". ")
+            lastSpaceTap = 0
+            lastAutocorrection = nil
+        } else {
+            finishWord(separator: " ")
+            lastSpaceTap = now
+        }
+        spaceWasAutoInserted = false
+        if page != .letters && !isNumericField {
+            page = .letters
+            rebuild()
+        }
+        refresh()
+    }
+
+    private func handleReturn() {
+        clearPendingGrammar()
+        finishWord(separator: "\n")
+        lastAutocorrection = nil
+        clearPendingGrammar()
+        spaceWasAutoInserted = false
+        refresh()
+    }
+
+    private func handleBackspace() {
+        clearPendingGrammar()
+        if let last = lastAutocorrection,
+           let before = proxy.documentContextBeforeInput,
+           before.hasSuffix(last.replacement + last.separator) {
+            // Undo the correction: the user meant what they typed.
+            for _ in 0..<(last.replacement.count + last.separator.count) { proxy.deleteBackward() }
+            proxy.insertText(last.original)
+            lexicon.learn(last.original)
+            suppressAutocorrectOnce = true
+            lastAutocorrection = nil
+        } else {
+            proxy.deleteBackward()
+            lastAutocorrection = nil
+        }
+        spaceWasAutoInserted = false
+        refresh()
+    }
+
+    private func deleteWordBackward() {
+        guard let before = proxy.documentContextBeforeInput, !before.isEmpty else {
+            proxy.deleteBackward()
+            return
+        }
+        var chars = Array(before)
+        var count = 0
+        while let c = chars.last, c.isWhitespace { chars.removeLast(); count += 1 }
+        while let c = chars.last, !c.isWhitespace { chars.removeLast(); count += 1 }
+        for _ in 0..<max(count, 1) { proxy.deleteBackward() }
+        lastAutocorrection = nil
+        refresh()
+    }
+
+    private func handleShift() {
+        let now = CACurrentMediaTime()
+        if now - lastShiftTap < 0.3 {
+            shift = .locked
+        } else {
+            shift = shift == .off ? .once : .off
+        }
+        lastShiftTap = now
+        shiftIsAutomatic = false
+        updateDisplay()
+    }
+
+    private func showEmoji(_ show: Bool) {
+        showingEmoji = show
+        emojiPanel.isHidden = !show
+        keysView.isHidden = show
+        strip.isHidden = show || !stripIsVisible
+        if show {
+            emojiPanel.prepareForDisplay()
+            grammarPill.isHidden = true
+        }
+        updateHeight()
+    }
+
+    @objc private func grammarPillTapped() {
+        guard let fix = pendingGrammarFix else { return }
+        feedback.tick()
+        apply(fix, separator: pendingFixSeparator)
+        refresh()
+    }
+
+    private func setLanguage(_ newLanguage: KeyboardLanguage) {
+        language = newLanguage
+        UserDefaults.standard.set(newLanguage.rawValue, forKey: Self.localLanguageKey)
+        if hasFullAccess { settings.currentLanguage = newLanguage }
+        rebuild()
+        refresh()
+    }
+}
+
+// MARK: - KeysViewDelegate
+
+extension KeyboardViewController: KeysViewDelegate {
+    func keysView(_ view: KeysView, didTrigger action: KeyAction) {
+        switch action {
+        case .character(let c): insertCharacter(c)
+        case .space: handleSpace()
+        case .returnKey: handleReturn()
+        case .backspace: handleBackspace()
+        case .shift: handleShift()
+        case .page(let newPage):
+            page = newPage
+            rebuild()
+            refresh()
+        case .emoji: showEmoji(true)
+        case .globe: advanceToNextInputMode()
+        }
+    }
+
+    func keysView(_ view: KeysView, keyDown action: KeyAction) {
+        feedback.keyDown(action)
+    }
+
+    func keysViewDeleteWord(_ view: KeysView) {
+        deleteWordBackward()
+    }
+
+    func keysView(_ view: KeysView, moveCursorBy offset: Int) {
+        proxy.adjustTextPosition(byCharacterOffset: offset)
+        feedback.tick()
+        lastAutocorrection = nil
+        refresh()
+    }
+
+    func keysView(_ view: KeysView, switchLanguageForward forward: Bool) {
+        guard settings.languages.count > 1 else { return }
+        feedback.tick()
+        setLanguage(settings.language(after: language, forward: forward))
+    }
+
+    func keysView(_ view: KeysView, globeTouchedFrom keyView: UIView, with event: UIEvent?) {
+        if let event {
+            // Lets the system handle tap (next keyboard) and long-press (keyboard list).
+            handleInputModeList(from: keyView, with: event)
+        }
+    }
+}
+
+// MARK: - SuggestionStripDelegate
+
+extension KeyboardViewController: SuggestionStripDelegate {
+    func suggestionStrip(_ strip: SuggestionStripView, didSelect suggestion: Suggestion) {
+        feedback.tick()
+        let context = TextContext(textBeforeCursor: proxy.documentContextBeforeInput)
+
+        switch suggestion.kind {
+        case .grammar(let fix):
+            apply(fix, separator: pendingFixSeparator)
+        case .emoji:
+            proxy.insertText(context.currentWord.isEmpty ? suggestion.text : " " + suggestion.text)
+            lastAutocorrection = nil
+        case .literal:
+            if !engine.isKnown(context.currentWord, language: language) {
+                lexicon.learn(context.currentWord)
+            }
+            proxy.insertText(" ")
+            learn(context.currentWord, after: context.previousWord)
+            spaceWasAutoInserted = true
+            lastAutocorrection = nil
+        case .autocorrection, .completion:
+            replaceCurrentWord(context.currentWord, with: suggestion.text)
+            proxy.insertText(" ")
+            learn(suggestion.text, after: context.previousWord)
+            spaceWasAutoInserted = true
+            lastAutocorrection = nil
+            checkGrammar(context.textBeforeWord + suggestion.text, separator: " ")
+        case .prediction:
+            if let last = proxy.documentContextBeforeInput?.last, !last.isWhitespace {
+                proxy.insertText(" ")
+            }
+            proxy.insertText(suggestion.text + " ")
+            learn(suggestion.text, after: context.previousWord)
+            spaceWasAutoInserted = true
+            lastAutocorrection = nil
+        }
+        suppressAutocorrectOnce = false
+        if shift == .once { shift = .off }
+        refresh()
+    }
+}
+
+// MARK: - EmojiPanelDelegate
+
+extension KeyboardViewController: EmojiPanelDelegate {
+    func emojiPanel(_ panel: EmojiPanelView, didPick emoji: String) {
+        feedback.keyDown(.character(emoji))
+        proxy.insertText(emoji)
+        lastAutocorrection = nil
+        spaceWasAutoInserted = false
+    }
+
+    func emojiPanelDidTapBackspace(_ panel: EmojiPanelView) {
+        feedback.keyDown(.backspace)
+        handleBackspace()
+    }
+
+    func emojiPanelDidClose(_ panel: EmojiPanelView) {
+        showEmoji(false)
+        refresh()
+    }
+}
