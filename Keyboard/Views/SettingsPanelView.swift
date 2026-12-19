@@ -1,0 +1,203 @@
+import UIKit
+import KeyboardCore
+
+protocol SettingsPanelDelegate: AnyObject {
+    func settingsPanelDidChange(_ panel: SettingsPanelView)
+    func settingsPanelDidClose(_ panel: SettingsPanelView)
+}
+
+/// Settings inside the keyboard itself. These always work, also without
+/// Full Access and also when the app's settings cannot reach the keyboard.
+final class SettingsPanelView: UIView {
+    weak var delegate: SettingsPanelDelegate?
+
+    private let settings: KeyboardSettings
+    private let header = UIView()
+    private let titleLabel = UILabel()
+    private let doneButton = UIButton(type: .system)
+    private let scroll = UIScrollView()
+    private let stack = UIStackView()
+    private var theme: Theme = .light
+    private var hasFullAccess = false
+    private var syncedWithApp = false
+
+    init(settings: KeyboardSettings) {
+        self.settings = settings
+        super.init(frame: .zero)
+
+        titleLabel.text = "Instellingen"
+        titleLabel.font = Theme.roundedFont(size: 17, weight: .bold)
+        doneButton.setTitle("Klaar", for: .normal)
+        doneButton.titleLabel?.font = Theme.roundedFont(size: 17, weight: .semibold)
+        doneButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.delegate?.settingsPanelDidClose(self)
+        }, for: .touchUpInside)
+        header.addSubview(titleLabel)
+        header.addSubview(doneButton)
+        addSubview(header)
+
+        stack.axis = .vertical
+        stack.spacing = 0
+        scroll.addSubview(stack)
+        scroll.alwaysBounceVertical = true
+        addSubview(scroll)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let headerHeight: CGFloat = 44
+        header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
+        titleLabel.frame = CGRect(x: 16, y: 0, width: bounds.width / 2, height: headerHeight)
+        doneButton.frame = CGRect(x: bounds.width - 90, y: 0, width: 80, height: headerHeight)
+        scroll.frame = CGRect(x: 0, y: headerHeight, width: bounds.width, height: bounds.height - headerHeight)
+        let size = stack.systemLayoutSizeFitting(CGSize(width: bounds.width - 24, height: UIView.layoutFittingCompressedSize.height),
+                                                 withHorizontalFittingPriority: .required,
+                                                 verticalFittingPriority: .fittingSizeLevel)
+        stack.frame = CGRect(x: 12, y: 0, width: bounds.width - 24, height: size.height)
+        scroll.contentSize = CGSize(width: bounds.width, height: size.height + 12)
+    }
+
+    func reload(theme: Theme, hasFullAccess: Bool, syncedWithApp: Bool) {
+        self.theme = theme
+        self.hasFullAccess = hasFullAccess
+        self.syncedWithApp = syncedWithApp
+        backgroundColor = theme.background
+        titleLabel.textColor = theme.label
+        doneButton.tintColor = theme.accent
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        buildRows()
+        setNeedsLayout()
+    }
+
+    // MARK: - Rows
+
+    private func buildRows() {
+        section("Typen")
+        toggle("Autocorrectie", settings.autocorrect) { [unowned self] in settings.autocorrect = $0 }
+        toggle("Voorstellen", settings.suggestions) { [unowned self] in settings.suggestions = $0 }
+        toggle("Grammaticacontrole", settings.grammar) { [unowned self] in settings.grammar = $0 }
+        toggle("Grammatica automatisch toepassen", settings.grammarAutoApply) { [unowned self] in settings.grammarAutoApply = $0 }
+        toggle("Automatische hoofdletters", settings.autoCapitalize) { [unowned self] in settings.autoCapitalize = $0 }
+        toggle("Dubbele spatie = punt", settings.doubleSpacePeriod) { [unowned self] in settings.doubleSpacePeriod = $0 }
+
+        section("Indeling")
+        barModeRow()
+        toggle("Cijferrij", settings.numberRow) { [unowned self] in settings.numberRow = $0 }
+
+        section("Talen")
+        for language in KeyboardLanguage.allCases {
+            let enabled = settings.languages.contains(language)
+            toggle(language.displayName, enabled) { [unowned self] on in
+                var list = settings.languages.filter { $0 != language }
+                if on { list.append(language) }
+                if list.isEmpty {
+                    // At least one language stays on: undo the switch.
+                    reload(theme: theme, hasFullAccess: hasFullAccess, syncedWithApp: syncedWithApp)
+                    return
+                }
+                settings.languages = list
+            }
+        }
+
+        section("Feedback")
+        toggle("Haptiek", settings.haptics) { [unowned self] in settings.haptics = $0 }
+        toggle("Klikgeluid", settings.sounds) { [unowned self] in settings.sounds = $0 }
+
+        let status = UILabel()
+        status.numberOfLines = 0
+        status.font = Theme.roundedFont(size: 13, weight: .regular)
+        status.textColor = theme.secondaryLabel
+        if syncedWithApp {
+            status.text = "Gesynchroniseerd met de Correct-app."
+        } else if hasFullAccess {
+            status.text = "De app kan deze instellingen niet bereiken (App Group ontbreekt in deze installatie). Ze gelden hier wel gewoon."
+        } else {
+            status.text = "Volledige toegang staat uit: deze instellingen gelden alleen in het toetsenbord. Haptiek en klikgeluid hebben volledige toegang nodig."
+        }
+        let wrapper = UIView()
+        status.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addSubview(status)
+        NSLayoutConstraint.activate([
+            status.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 4),
+            status.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -4),
+            status.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 14),
+            status.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -8)
+        ])
+        stack.addArrangedSubview(wrapper)
+    }
+
+    private func section(_ title: String) {
+        let label = UILabel()
+        label.text = title.uppercased()
+        label.font = Theme.roundedFont(size: 12, weight: .bold)
+        label.textColor = theme.secondaryLabel
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let wrapper = UIView()
+        wrapper.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
+            label.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 14),
+            label.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -6)
+        ])
+        stack.addArrangedSubview(wrapper)
+    }
+
+    private func row(_ title: String, control: UIView) {
+        let rowView = UIView()
+        rowView.backgroundColor = theme.key
+        rowView.layer.cornerRadius = 10
+        rowView.layer.cornerCurve = .continuous
+        let label = UILabel()
+        label.text = title
+        label.font = Theme.roundedFont(size: 16, weight: .regular)
+        label.textColor = theme.label
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.75
+        [label, control].forEach {
+            $0.translatesAutoresizingMaskIntoConstraints = false
+            rowView.addSubview($0)
+        }
+        NSLayoutConstraint.activate([
+            rowView.heightAnchor.constraint(equalToConstant: 46),
+            label.leadingAnchor.constraint(equalTo: rowView.leadingAnchor, constant: 14),
+            label.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -10),
+            control.trailingAnchor.constraint(equalTo: rowView.trailingAnchor, constant: -12),
+            control.centerYAnchor.constraint(equalTo: rowView.centerYAnchor)
+        ])
+        let spacer = UIView()
+        spacer.heightAnchor.constraint(equalToConstant: 4).isActive = true
+        stack.addArrangedSubview(rowView)
+        stack.addArrangedSubview(spacer)
+    }
+
+    private func toggle(_ title: String, _ value: Bool, onChange: @escaping (Bool) -> Void) {
+        let control = UISwitch()
+        control.isOn = value
+        control.onTintColor = theme.accent
+        control.addAction(UIAction { [weak self, weak control] _ in
+            guard let self, let control else { return }
+            onChange(control.isOn)
+            self.delegate?.settingsPanelDidChange(self)
+        }, for: .valueChanged)
+        row(title, control: control)
+    }
+
+    private func barModeRow() {
+        let control = UISegmentedControl(items: ["Smal", "Geen"])
+        control.selectedSegmentIndex = settings.barMode == .compact ? 0 : 1
+        control.selectedSegmentTintColor = theme.accent
+        control.setTitleTextAttributes([.foregroundColor: theme.onAccent], for: .selected)
+        control.setTitleTextAttributes([.foregroundColor: theme.label], for: .normal)
+        control.addAction(UIAction { [weak self, weak control] _ in
+            guard let self, let control else { return }
+            self.settings.barMode = control.selectedSegmentIndex == 0 ? .compact : .hidden
+            self.delegate?.settingsPanelDidChange(self)
+        }, for: .valueChanged)
+        row("Voorstellenbalk", control: control)
+    }
+}

@@ -9,7 +9,8 @@ final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
 
 final class KeyboardViewController: UIInputViewController {
     // MARK: Collaborators
-    private let settings = KeyboardSettings()
+    /// The keyboard's own copy of the settings: always readable, also without Full Access.
+    private let settings = KeyboardSettings(defaults: .standard)
     private let spell = TextCheckerSpellProvider()
     private lazy var lexicon = UserLexicon(storageURL: KeyboardViewController.lexiconURL)
     private lazy var engine = SuggestionEngine(spell: spell, lexicon: lexicon)
@@ -20,6 +21,9 @@ final class KeyboardViewController: UIInputViewController {
     private let strip = SuggestionStripView()
     private let keysView = KeysView()
     private let emojiPanel = EmojiPanelView()
+    private lazy var settingsPanel = SettingsPanelView(settings: settings)
+    private var showingSettings = false
+    private var syncedWithApp = false
     private let grammarPill = UIButton(type: .custom)
     private var heightConstraint: NSLayoutConstraint?
     private var stripHeightConstraint: NSLayoutConstraint?
@@ -45,7 +49,6 @@ final class KeyboardViewController: UIInputViewController {
     private var currentResult = SuggestionResult.empty
     private var wordsSinceSave = 0
 
-    private static let localLanguageKey = "localCurrentLanguage"
     private static let seenResetTokenKey = "seenLexiconResetToken"
 
     private static var lexiconURL: URL? {
@@ -69,8 +72,10 @@ final class KeyboardViewController: UIInputViewController {
         strip.delegate = self
         emojiPanel.delegate = self
         emojiPanel.isHidden = true
+        settingsPanel.delegate = self
+        settingsPanel.isHidden = true
 
-        for sub in [strip, keysView, emojiPanel] as [UIView] {
+        for sub in [strip, keysView, emojiPanel, settingsPanel] as [UIView] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(sub)
         }
@@ -104,6 +109,11 @@ final class KeyboardViewController: UIInputViewController {
             emojiPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             emojiPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
+            settingsPanel.topAnchor.constraint(equalTo: view.topAnchor),
+            settingsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            settingsPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            settingsPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
             grammarPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             grammarPill.topAnchor.constraint(equalTo: keysView.topAnchor, constant: 2),
             grammarPill.heightAnchor.constraint(equalToConstant: 28)
@@ -121,6 +131,7 @@ final class KeyboardViewController: UIInputViewController {
         page = startingPage()
         shift = .off
         showEmoji(false)
+        showSettings(false)
         rebuild()
         refresh()
         feedback.prepare()
@@ -155,10 +166,33 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Settings and appearance
 
+    /// The App Group, which only works with Full Access and when the install kept the entitlement.
+    private var sharedDefaults: UserDefaults? {
+        hasFullAccess ? UserDefaults(suiteName: KeyboardSettings.appGroup) : nil
+    }
+
+    /// Two-way sync with the app: whichever side changed last wins.
+    private func syncWithApp() {
+        guard let shared = sharedDefaults else {
+            syncedWithApp = false
+            return
+        }
+        KeyboardSettings.syncNewer(from: shared, into: settings.defaults)
+        KeyboardSettings.syncNewer(from: settings.defaults, into: shared)
+        shared.set(Date().timeIntervalSince1970, forKey: KeyboardSettings.Key.keyboardSeenAt)
+        // The app has written here before: the group is really shared.
+        syncedWithApp = shared.double(forKey: KeyboardSettings.Key.modifiedAt) > 0
+            && shared.object(forKey: "appSeenAt") != nil
+    }
+
+    private func pushSettingsToApp() {
+        guard let shared = sharedDefaults else { return }
+        KeyboardSettings.syncNewer(from: settings.defaults, into: shared)
+    }
+
     private func loadSettings() {
-        let local = UserDefaults.standard.string(forKey: Self.localLanguageKey).flatMap(KeyboardLanguage.init(rawValue:))
-        language = hasFullAccess ? settings.currentLanguage : (local ?? settings.currentLanguage)
-        if !settings.languages.contains(language) { language = settings.languages[0] }
+        syncWithApp()
+        language = settings.currentLanguage
 
         feedback.hasFullAccess = hasFullAccess
         feedback.hapticsEnabled = settings.haptics
@@ -170,7 +204,7 @@ final class KeyboardViewController: UIInputViewController {
             UserDefaults.standard.set(token, forKey: Self.seenResetTokenKey)
         }
         stripHeightConstraint?.constant = stripIsVisible ? SuggestionStripView.compactHeight : 0
-        strip.isHidden = !stripIsVisible
+        strip.isHidden = !stripIsVisible || showingEmoji || showingSettings
     }
 
     private var stripIsVisible: Bool { settings.suggestions && settings.barMode == .compact }
@@ -287,7 +321,7 @@ final class KeyboardViewController: UIInputViewController {
             grammarPill.setTitle("✓ \(fix.replacement)", for: .normal)
             grammarPill.backgroundColor = theme.grammar
             grammarPill.setTitleColor(UIColor(red: 0.16, green: 0.07, blue: 0.0, alpha: 1), for: .normal)
-            grammarPill.isHidden = showingEmoji
+            grammarPill.isHidden = showingEmoji || showingSettings
         } else {
             grammarPill.isHidden = true
         }
@@ -499,8 +533,8 @@ final class KeyboardViewController: UIInputViewController {
     private func showEmoji(_ show: Bool) {
         showingEmoji = show
         emojiPanel.isHidden = !show
-        keysView.isHidden = show
-        strip.isHidden = show || !stripIsVisible
+        keysView.isHidden = show || showingSettings
+        strip.isHidden = show || showingSettings || !stripIsVisible
         if show {
             emojiPanel.prepareForDisplay()
             grammarPill.isHidden = true
@@ -517,10 +551,24 @@ final class KeyboardViewController: UIInputViewController {
 
     private func setLanguage(_ newLanguage: KeyboardLanguage) {
         language = newLanguage
-        UserDefaults.standard.set(newLanguage.rawValue, forKey: Self.localLanguageKey)
-        if hasFullAccess { settings.currentLanguage = newLanguage }
+        settings.currentLanguage = newLanguage
+        pushSettingsToApp()
         rebuild()
         refresh()
+    }
+
+    private func showSettings(_ show: Bool) {
+        showingSettings = show
+        settingsPanel.isHidden = !show
+        if show {
+            showingEmoji = false
+            emojiPanel.isHidden = true
+            settingsPanel.reload(theme: theme, hasFullAccess: hasFullAccess, syncedWithApp: syncedWithApp)
+            view.bringSubviewToFront(settingsPanel)
+        }
+        keysView.isHidden = show || showingEmoji
+        strip.isHidden = show || showingEmoji || !stripIsVisible
+        grammarPill.isHidden = true
     }
 }
 
@@ -545,6 +593,11 @@ extension KeyboardViewController: KeysViewDelegate {
 
     func keysView(_ view: KeysView, keyDown action: KeyAction) {
         feedback.keyDown(action)
+    }
+
+    func keysViewOpenSettings(_ view: KeysView) {
+        feedback.tick()
+        showSettings(true)
     }
 
     func keysViewDeleteWord(_ view: KeysView) {
@@ -630,8 +683,33 @@ extension KeyboardViewController: EmojiPanelDelegate {
         handleBackspace()
     }
 
+    func emojiPanelDidTapSettings(_ panel: EmojiPanelView) {
+        showSettings(true)
+    }
+
     func emojiPanelDidClose(_ panel: EmojiPanelView) {
         showEmoji(false)
+        refresh()
+    }
+}
+
+// MARK: - SettingsPanelDelegate
+
+extension KeyboardViewController: SettingsPanelDelegate {
+    func settingsPanelDidChange(_ panel: SettingsPanelView) {
+        pushSettingsToApp()
+        language = settings.currentLanguage
+        feedback.hapticsEnabled = settings.haptics
+        feedback.soundsEnabled = settings.sounds
+        stripHeightConstraint?.constant = stripIsVisible ? SuggestionStripView.compactHeight : 0
+        rebuild()
+        refresh()
+    }
+
+    func settingsPanelDidClose(_ panel: SettingsPanelView) {
+        showSettings(false)
+        loadSettings()
+        rebuild()
         refresh()
     }
 }

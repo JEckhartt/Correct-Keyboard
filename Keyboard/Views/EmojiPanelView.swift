@@ -4,6 +4,7 @@ protocol EmojiPanelDelegate: AnyObject {
     func emojiPanel(_ panel: EmojiPanelView, didPick emoji: String)
     func emojiPanelDidTapBackspace(_ panel: EmojiPanelView)
     func emojiPanelDidClose(_ panel: EmojiPanelView)
+    func emojiPanelDidTapSettings(_ panel: EmojiPanelView)
 }
 
 /// Horizontally scrolling emoji grid with a category bar along the bottom.
@@ -19,6 +20,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     private var categoryButtons: [UIButton] = []
     private let abcButton = UIButton(type: .system)
     private let backspaceButton = UIButton(type: .system)
+    private let settingsButton = UIButton(type: .system)
     private var theme: Theme = .light
 
     override init(frame: CGRect) {
@@ -47,6 +49,9 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
         abcButton.addTarget(self, action: #selector(close), for: .touchUpInside)
         backspaceButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
         backspaceButton.addTarget(self, action: #selector(backspace), for: .touchUpInside)
+        settingsButton.setImage(UIImage(systemName: "gearshape"), for: .normal)
+        settingsButton.accessibilityLabel = "Instellingen"
+        settingsButton.addTarget(self, action: #selector(openSettings), for: .touchUpInside)
         reloadSections()
     }
 
@@ -57,6 +62,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
         backgroundColor = theme.background
         abcButton.tintColor = theme.label
         backspaceButton.tintColor = theme.label
+        settingsButton.tintColor = theme.label
         categoryButtons.forEach { $0.tintColor = theme.secondaryLabel }
     }
 
@@ -65,6 +71,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
         sections = (recents.isEmpty ? [] : [EmojiCategory(symbol: "clock", emojis: recents)]) + EmojiData.categories
         bar.arrangedSubviews.forEach { $0.removeFromSuperview() }
         bar.addArrangedSubview(abcButton)
+        bar.addArrangedSubview(settingsButton)
         categoryButtons = sections.enumerated().map { index, category in
             let button = UIButton(type: .system)
             button.setImage(UIImage(systemName: category.symbol), for: .normal)
@@ -126,6 +133,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     }
 
     @objc private func close() { delegate?.emojiPanelDidClose(self) }
+    @objc private func openSettings() { delegate?.emojiPanelDidTapSettings(self) }
     @objc private func backspace() { delegate?.emojiPanelDidTapBackspace(self) }
 }
 

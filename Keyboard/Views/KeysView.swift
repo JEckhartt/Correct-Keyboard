@@ -9,6 +9,8 @@ protocol KeysViewDelegate: AnyObject {
     func keysView(_ view: KeysView, didTrigger action: KeyAction)
     func keysView(_ view: KeysView, keyDown action: KeyAction)
     func keysViewDeleteWord(_ view: KeysView)
+    /// Long press on the emoji key.
+    func keysViewOpenSettings(_ view: KeysView)
     func keysView(_ view: KeysView, moveCursorBy offset: Int)
     func keysView(_ view: KeysView, switchLanguageForward forward: Bool)
     func keysView(_ view: KeysView, globeTouchedFrom keyView: UIView, with event: UIEvent?)
@@ -143,7 +145,7 @@ final class KeysView: UIView {
             }
             key.configure(theme: theme, title: title, symbol: nil, fontSize: 15)
         case .emoji:
-            key.configure(theme: theme, title: nil, symbol: "face.smiling")
+            key.configure(theme: theme, title: nil, symbol: "face.smiling", hint: "⚙︎")
         case .globe:
             key.configure(theme: theme, title: nil, symbol: "globe")
         }
@@ -268,6 +270,13 @@ final class KeysView: UIView {
                 info.timer = Timer.scheduledTimer(withTimeInterval: longPressDelay, repeats: false) { [weak self, weak info] _ in
                     guard let self, let info, info.mode == .normal else { return }
                     self.beginTrackpad(info)
+                }
+            case .emoji:
+                info.timer = Timer.scheduledTimer(withTimeInterval: longPressDelay + 0.1, repeats: false) { [weak self, weak info] _ in
+                    guard let self, let info, info.mode == .normal, !info.committed else { return }
+                    info.committed = true
+                    self.keyViews[info.row][info.index].isPressed = false
+                    self.delegate?.keysViewOpenSettings(self)
                 }
             default:
                 break

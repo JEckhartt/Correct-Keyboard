@@ -261,6 +261,26 @@ final class LexiconTests: XCTestCase {
         XCTAssertTrue(UserLexicon(storageURL: url).isLearned("fietsenmaker"))
     }
 
+    func testSettingsSyncNewestWins() {
+        let app = UserDefaults(suiteName: "app-\(UUID().uuidString)")!
+        let keyboard = UserDefaults(suiteName: "kb-\(UUID().uuidString)")!
+        let appSettings = KeyboardSettings(defaults: app)
+        let kbSettings = KeyboardSettings(defaults: keyboard)
+
+        kbSettings.numberRow = false
+        Thread.sleep(forTimeInterval: 0.01)
+        appSettings.numberRow = true            // the app changed last
+        XCTAssertFalse(KeyboardSettings.syncNewer(from: keyboard, into: app))
+        XCTAssertTrue(KeyboardSettings.syncNewer(from: app, into: keyboard))
+        XCTAssertTrue(kbSettings.numberRow)
+
+        Thread.sleep(forTimeInterval: 0.01)
+        kbSettings.barMode = .hidden             // now the keyboard changed last
+        XCTAssertTrue(KeyboardSettings.syncNewer(from: keyboard, into: app))
+        XCTAssertEqual(appSettings.barMode, .hidden)
+        XCTAssertTrue(appSettings.numberRow)
+    }
+
     func testSettingsLanguageCycle() {
         let defaults = UserDefaults(suiteName: "test-\(UUID().uuidString)")!
         let s = KeyboardSettings(defaults: defaults)

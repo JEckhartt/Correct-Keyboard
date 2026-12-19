@@ -2,6 +2,7 @@ import SwiftUI
 import KeyboardCore
 
 private let store = UserDefaults(suiteName: KeyboardSettings.appGroup) ?? .standard
+private let appSettings = KeyboardSettings(defaults: store)
 
 struct ContentView: View {
     private typealias Key = KeyboardSettings.Key
@@ -19,12 +20,15 @@ struct ContentView: View {
     @AppStorage(Key.languages, store: store) private var languagesRaw = "nl,en"
     @AppStorage(Key.resetLexiconToken, store: store) private var resetToken = 0
 
+    @AppStorage(KeyboardSettings.Key.keyboardSeenAt, store: store) private var keyboardSeenAt = 0.0
+
     @State private var testText = ""
     @State private var confirmReset = false
 
     var body: some View {
         NavigationStack {
             Form {
+                statusSection
                 setupSection
                 languageSection
                 typingSection
@@ -35,6 +39,18 @@ struct ContentView: View {
             }
             .navigationTitle("Correct")
         }
+        .onAppear {
+            store.set(Date().timeIntervalSince1970, forKey: "appSeenAt")
+            // Settings saved by an older build carry no timestamp yet.
+            if store.double(forKey: KeyboardSettings.Key.modifiedAt) == 0 { appSettings.touch() }
+        }
+        // Every change gets a timestamp, so the keyboard knows the app's copy is newer.
+        .onChange(of: fingerprint) { _ in appSettings.touch() }
+    }
+
+    private var fingerprint: String {
+        "\(autocorrect)\(suggestions)\(barMode)\(grammar)\(grammarAutoApply)\(autoCapitalize)"
+            + "\(doubleSpacePeriod)\(numberRow)\(haptics)\(sounds)\(languagesRaw)\(resetToken)"
     }
 
     // MARK: Sections
@@ -55,6 +71,25 @@ struct ContentView: View {
             }
         } header: {
             Text("Installeren")
+        }
+    }
+
+    private var statusSection: some View {
+        Section {
+            if keyboardSeenAt > 0 {
+                Label("Toetsenbord verbonden — instellingen worden gedeeld", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Laatst gezien: \(Date(timeIntervalSince1970: keyboardSeenAt).formatted(date: .abbreviated, time: .shortened))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Label("Instellingen komen (nog) niet aan bij het toetsenbord", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text("Zet ‘Volledige toegang’ aan voor Correct en open het toetsenbord één keer. Lukt het daarna nog niet (bijvoorbeeld na installeren via Sideloadly), stel het dan in het toetsenbord zelf in: houd de emoji-toets ingedrukt.")
+                    .font(.footnote)
+            }
+        } header: {
+            Text("Status")
         }
     }
 

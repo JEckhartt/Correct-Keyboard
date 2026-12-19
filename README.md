@@ -57,6 +57,18 @@ Tests van de kern draaien ook zonder Xcode (macOS of Linux):
 cd Packages/KeyboardCore && swift test
 ```
 
+## Instellingen
+
+Instellen kan op twee plekken:
+
+- **In het toetsenbord zelf:** houd de emoji-toets ingedrukt (of tik op het tandwiel in het emoji-paneel).
+  Dit werkt altijd, ook zonder volledige toegang.
+- **In de app:** wordt gedeeld met het toetsenbord via een App Group. Dat vraagt *volledige toegang*, en een
+  installatie die de App Group behoudt (Xcode of TestFlight; Sideloadly/AltStore met een gratis Apple ID vaak niet).
+  Bovenaan in de app zie je of het toetsenbord verbonden is.
+
+Wie het laatst iets wijzigde wint; beide kanten worden gesynchroniseerd zodra het toetsenbord opent.
+
 ## Privacy
 
 Het toetsenbord maakt geen netwerkverbindingen. *Volledige toegang* is alleen nodig
