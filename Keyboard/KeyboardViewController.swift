@@ -10,9 +10,9 @@ final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
 final class KeyboardViewController: UIInputViewController {
     // MARK: Collaborators
     /// The keyboard's own copy of the settings: always readable, also without Full Access.
-    private let settings = KeyboardSettings(defaults: .standard)
+    private let settings = KeyboardSettings(defaults: KeyboardViewController.settingsStore)
     private let spell = TextCheckerSpellProvider()
-    private lazy var lexicon = UserLexicon(storageURL: KeyboardViewController.lexiconURL)
+    private lazy var lexicon = UserLexicon(storageURL: lexiconURLOverride ?? KeyboardViewController.lexiconURL)
     private lazy var engine = SuggestionEngine(spell: spell, lexicon: lexicon)
     private let grammar = GrammarChecker()
     private let feedback = Feedback()
@@ -23,7 +23,8 @@ final class KeyboardViewController: UIInputViewController {
     private let emojiPanel = EmojiPanelView()
     private lazy var settingsPanel = SettingsPanelView(settings: settings)
     private var showingSettings = false
-    private var syncedWithApp = false
+    private var syncStatus = KeyboardSyncStatus()
+    private var lastSync: CFTimeInterval = 0
     private let grammarPill = UIButton(type: .custom)
     private var heightConstraint: NSLayoutConstraint?
     private var stripHeightConstraint: NSLayoutConstraint?
@@ -57,7 +58,16 @@ final class KeyboardViewController: UIInputViewController {
             .appendingPathComponent("lexicon.json")
     }
 
-    private var proxy: UITextDocumentProxy { textDocumentProxy }
+    private var proxy: UITextDocumentProxy { proxyOverride ?? textDocumentProxy }
+
+    // MARK: Test hooks (the simulator tests drive the real controller through these)
+    static var settingsStore: UserDefaults = .standard
+    var proxyOverride: UITextDocumentProxy?
+    var sharedOverride: SharedSettings?
+    var lexiconURLOverride: URL?
+    var fullAccessOverride: Bool?
+
+    private var fullAccess: Bool { fullAccessOverride ?? hasFullAccess }
 
     // MARK: - Lifecycle
 
@@ -161,6 +171,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        // The keyboard can stay loaded across apps; pick up changes made in the app now and then.
+        if CACurrentMediaTime() - lastSync > 2 { loadSettings() }
         rebuild()
         refresh()
     }
@@ -173,42 +185,38 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Settings and appearance
 
-    /// Our own settings file in the App Group container. Needs Full Access; nil otherwise.
-    /// Only `nl.correct.keyboard/settings.plist` is ever touched there.
-    private var sharedFile: SettingsFile? {
-        guard hasFullAccess,
-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier())
-        else { return nil }
-        return SettingsFile(container: container)
-    }
+    /// Our settings file in every App Group container we can reach. Only
+    /// `nl.correct.keyboard/settings.plist` is ever touched there.
+    private lazy var shared: SharedSettings = sharedOverride ?? SharedSettings.current()
 
-    /// Two-way sync with the app: whichever side changed last wins.
+    /// Two-way sync with the app: per setting, whichever side changed it last wins.
+    /// Reading is tried also without Full Access; writing then simply fails.
     private func syncWithApp() {
-        guard let file = sharedFile else {
-            syncedWithApp = false
-            return
-        }
-        let contents = settings.sync(with: file, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
-        syncedWithApp = contents[KeyboardSettings.Key.appSeenAt] != nil
+        lastSync = CACurrentMediaTime()
+        let contents = settings.sync(with: shared.files, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
+        syncStatus = KeyboardSyncStatus(fullAccess: fullAccess,
+                                        candidates: shared.candidates,
+                                        reachable: shared.places.map(\.group),
+                                        readable: shared.readableGroups,
+                                        appSeenAt: contents[KeyboardSettings.Key.appSeenAt] as? Double)
     }
 
     private func pushSettingsToApp() {
-        guard let file = sharedFile else { return }
-        settings.sync(with: file)
+        settings.sync(with: shared.files)
     }
 
     private func loadSettings() {
         syncWithApp()
         language = settings.currentLanguage
 
-        feedback.hasFullAccess = hasFullAccess
+        feedback.hasFullAccess = fullAccess
         feedback.hapticsEnabled = settings.haptics
         feedback.soundsEnabled = settings.sounds
 
         let token = settings.resetLexiconToken
-        if token != UserDefaults.standard.integer(forKey: Self.seenResetTokenKey) {
+        if token != settings.defaults.integer(forKey: Self.seenResetTokenKey) {
             lexicon.reset()
-            UserDefaults.standard.set(token, forKey: Self.seenResetTokenKey)
+            settings.defaults.set(token, forKey: Self.seenResetTokenKey)
         }
         stripHeightConstraint?.constant = stripIsVisible ? SuggestionStripView.compactHeight : 0
         strip.isHidden = !stripIsVisible || showingEmoji || showingSettings
@@ -570,7 +578,8 @@ final class KeyboardViewController: UIInputViewController {
         if show {
             showingEmoji = false
             emojiPanel.isHidden = true
-            settingsPanel.reload(theme: theme, hasFullAccess: hasFullAccess, syncedWithApp: syncedWithApp)
+            syncWithApp()
+            settingsPanel.reload(theme: theme, status: syncStatus)
             view.bringSubviewToFront(settingsPanel)
         }
         keysView.isHidden = show || showingEmoji
@@ -719,4 +728,33 @@ extension KeyboardViewController: SettingsPanelDelegate {
         rebuild()
         refresh()
     }
+}
+
+// MARK: - Sync status
+
+/// What the settings panel shows about the connection with the app.
+struct KeyboardSyncStatus {
+    var fullAccess = false
+    var candidates: [String] = []
+    var reachable: [String] = []
+    var readable: [String] = []
+    var appSeenAt: Double?
+
+    var connected: Bool { appSeenAt != nil }
+}
+
+// MARK: - Read-only views for the simulator tests
+
+extension KeyboardViewController {
+    var testLayout: KeyboardLayout { keysView.layout }
+    var testStripVisible: Bool { !strip.isHidden && (stripHeightConstraint?.constant ?? 0) > 0 }
+    var testHeight: CGFloat { heightConstraint?.constant ?? 0 }
+    var testSlots: [Suggestion?] { currentResult.slots }
+    var testLanguage: KeyboardLanguage { language }
+    var testSettings: KeyboardSettings { settings }
+    var testSettingsPanel: SettingsPanelView { settingsPanel }
+    var testShowingSettings: Bool { showingSettings }
+    var testSyncStatus: KeyboardSyncStatus { syncStatus }
+    var testSpaceTitle: String { keysView.testDisplay.spaceTitle }
+    var testKeysView: KeysView { keysView }
 }

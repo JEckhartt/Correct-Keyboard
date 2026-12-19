@@ -18,8 +18,7 @@ final class SettingsPanelView: UIView {
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var theme: Theme = .light
-    private var hasFullAccess = false
-    private var syncedWithApp = false
+    private var status = KeyboardSyncStatus()
 
     init(settings: KeyboardSettings) {
         self.settings = settings
@@ -60,10 +59,9 @@ final class SettingsPanelView: UIView {
         scroll.contentSize = CGSize(width: bounds.width, height: size.height + 12)
     }
 
-    func reload(theme: Theme, hasFullAccess: Bool, syncedWithApp: Bool) {
+    func reload(theme: Theme, status: KeyboardSyncStatus) {
         self.theme = theme
-        self.hasFullAccess = hasFullAccess
-        self.syncedWithApp = syncedWithApp
+        self.status = status
         backgroundColor = theme.background
         titleLabel.textColor = theme.label
         doneButton.tintColor = theme.accent
@@ -95,7 +93,7 @@ final class SettingsPanelView: UIView {
                 if on { list.append(language) }
                 if list.isEmpty {
                     // At least one language stays on: undo the switch.
-                    reload(theme: theme, hasFullAccess: hasFullAccess, syncedWithApp: syncedWithApp)
+                    reload(theme: theme, status: status)
                     return
                 }
                 settings.languages = list
@@ -106,17 +104,13 @@ final class SettingsPanelView: UIView {
         toggle("Haptiek", settings.haptics) { [unowned self] in settings.haptics = $0 }
         toggle("Klikgeluid", settings.sounds) { [unowned self] in settings.sounds = $0 }
 
+        section("Verbinding met de app")
         let status = UILabel()
         status.numberOfLines = 0
         status.font = Theme.roundedFont(size: 13, weight: .regular)
         status.textColor = theme.secondaryLabel
-        if syncedWithApp {
-            status.text = "Gesynchroniseerd met de Correct-app."
-        } else if hasFullAccess {
-            status.text = "De app kan deze instellingen niet bereiken (App Group ontbreekt in deze installatie). Ze gelden hier wel gewoon."
-        } else {
-            status.text = "Volledige toegang staat uit: deze instellingen gelden alleen in het toetsenbord. Haptiek en klikgeluid hebben volledige toegang nodig."
-        }
+        status.text = Self.statusText(self.status)
+        status.accessibilityIdentifier = "syncStatus"
         let wrapper = UIView()
         status.translatesAutoresizingMaskIntoConstraints = false
         wrapper.addSubview(status)
@@ -127,6 +121,27 @@ final class SettingsPanelView: UIView {
             status.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -8)
         ])
         stack.addArrangedSubview(wrapper)
+    }
+
+    static func statusText(_ status: KeyboardSyncStatus) -> String {
+        var lines: [String] = []
+        if let seen = status.appSeenAt {
+            let date = Date(timeIntervalSince1970: seen).formatted(date: .abbreviated, time: .shortened)
+            lines.append("✓ Verbonden met de Correct-app (app laatst gezien \(date)). Wijzigingen gaan beide kanten op.")
+        } else if !status.fullAccess {
+            lines.append("Volledige toegang staat uit, dus de app kan het toetsenbord niet bereiken. De instellingen hier werken wel. "
+                + "Aanzetten: Instellingen › Algemeen › Toetsenbord › Toetsenborden › Correct › Sta volledige toegang toe.")
+        } else if status.reachable.isEmpty {
+            lines.append("Deze installatie heeft geen gedeelde App Group, dus de app kan het toetsenbord niet bereiken. De instellingen hier werken wel.")
+        } else {
+            lines.append("Nog geen contact met de app: open de Correct-app één keer en kom dan terug.")
+        }
+        lines.append("")
+        lines.append("Volledige toegang: \(status.fullAccess ? "aan" : "uit")")
+        lines.append("App Groups: \(status.candidates.isEmpty ? "geen" : status.candidates.joined(separator: ", "))")
+        lines.append("Bereikbaar: \(status.reachable.isEmpty ? "geen" : status.reachable.joined(separator: ", "))")
+        lines.append("Instellingenbestand: \(status.readable.isEmpty ? "niet gevonden" : status.readable.joined(separator: ", "))")
+        return lines.joined(separator: "\n")
     }
 
     private func section(_ title: String) {
@@ -177,6 +192,7 @@ final class SettingsPanelView: UIView {
 
     private func toggle(_ title: String, _ value: Bool, onChange: @escaping (Bool) -> Void) {
         let control = UISwitch()
+        control.accessibilityLabel = title
         control.isOn = value
         control.onTintColor = theme.accent
         control.addAction(UIAction { [weak self, weak control] _ in
@@ -189,6 +205,7 @@ final class SettingsPanelView: UIView {
 
     private func barModeRow() {
         let control = UISegmentedControl(items: ["Smal", "Geen"])
+        control.accessibilityLabel = "Voorstellenbalk"
         control.selectedSegmentIndex = settings.barMode == .compact ? 0 : 1
         control.selectedSegmentTintColor = theme.accent
         control.setTitleTextAttributes([.foregroundColor: theme.onAccent], for: .selected)

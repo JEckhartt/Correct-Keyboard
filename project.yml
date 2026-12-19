@@ -45,6 +45,9 @@ targets:
       - package: KeyboardCore
       - target: CorrectKeyboard
         embed: true
+    scheme:
+      testTargets:
+        - CorrectKeyboardTests
 
   CorrectKeyboard:
     type: app-extension
@@ -73,4 +76,22 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
     dependencies:
+      - package: KeyboardCore
+
+  # Runs the real keyboard controller on an iPhone simulator: typing, every setting,
+  # the in-keyboard panel and the sync with the app. Hosted in the app so UIKit behaves normally.
+  CorrectKeyboardTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Keyboard
+        excludes: ["Info.plist", "*.entitlements"]
+      - KeyboardTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: nl.correct.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - target: Correct
       - package: KeyboardCore

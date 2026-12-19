@@ -102,6 +102,8 @@ final class KeysView: UIView {
         }
     }
 
+    var testDisplay: KeysDisplay { display }
+
     func apply(_ newDisplay: KeysDisplay) {
         guard newDisplay != display else { return }
         display = newDisplay

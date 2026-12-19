@@ -5,9 +5,8 @@ import KeyboardCore
 /// because sideloading tools may give every app the same group.
 private let store = UserDefaults.standard
 private let appSettings = KeyboardSettings(defaults: store)
-private let sharedFile: SettingsFile? = FileManager.default
-    .containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier())
-    .map(SettingsFile.init(container:))
+/// Our settings file in every App Group container this install can reach.
+private let shared = SharedSettings.current()
 
 struct ContentView: View {
     private typealias Key = KeyboardSettings.Key
@@ -26,6 +25,8 @@ struct ContentView: View {
     @AppStorage(Key.resetLexiconToken, store: store) private var resetToken = 0
 
     @State private var keyboardSeenAt = 0.0
+    @State private var readableGroups: [String] = []
+    @State private var showDetails = false
 
     @State private var testText = ""
     @State private var confirmReset = false
@@ -46,18 +47,17 @@ struct ContentView: View {
         }
         .onAppear(perform: sync)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in sync() }
-        // Every change gets a timestamp, so the keyboard knows the app's copy is newer.
-        .onChange(of: fingerprint) { _ in
-            appSettings.touch()
-            sync()
-        }
+        // Also catches changes made in the keyboard while it is open in this app's own text field.
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in sync() }
+        // Every change gets its own timestamp inside sync(), so the keyboard knows it is newer.
+        .onChange(of: fingerprint) { _ in sync() }
     }
 
     /// Picks up changes made in the keyboard and hands ours over.
     private func sync() {
-        guard let sharedFile else { return }
-        let contents = appSettings.sync(with: sharedFile, heartbeat: KeyboardSettings.Key.appSeenAt)
+        let contents = appSettings.sync(with: shared.files, heartbeat: KeyboardSettings.Key.appSeenAt)
         keyboardSeenAt = (contents[KeyboardSettings.Key.keyboardSeenAt] as? Double) ?? 0
+        readableGroups = shared.readableGroups
     }
 
     private var fingerprint: String {
@@ -94,15 +94,36 @@ struct ContentView: View {
                 Text("Laatst gezien: \(Date(timeIntervalSince1970: keyboardSeenAt).formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            } else {
-                Label("Instellingen komen (nog) niet aan bij het toetsenbord", systemImage: "exclamationmark.triangle.fill")
+            } else if shared.places.isEmpty {
+                Label("Deze installatie heeft geen gedeelde App Group", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                Text("Zet ‘Volledige toegang’ aan voor Correct en open het toetsenbord één keer. Lukt het daarna nog niet (bijvoorbeeld na installeren via Sideloadly), stel het dan in het toetsenbord zelf in: houd de emoji-toets ingedrukt.")
+                Text("De app kan het toetsenbord dan niet bereiken. Stel Correct in het toetsenbord zelf in: houd de emoji-toets ingedrukt (of tik op ⚙︎ in het emojipaneel). Daar werkt alles.")
                     .font(.footnote)
+            } else {
+                Label("Het toetsenbord heeft nog niet gereageerd", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text("Zet ‘Volledige toegang’ aan voor Correct (stap 3 hieronder) en tik daarna in het testveld onderaan zodat het toetsenbord opent. Zonder volledige toegang kun je alles in het toetsenbord zelf instellen: houd de emoji-toets ingedrukt.")
+                    .font(.footnote)
+            }
+            DisclosureGroup("Technische details", isExpanded: $showDetails) {
+                VStack(alignment: .leading, spacing: 4) {
+                    detail("App Groups in deze installatie", shared.candidates)
+                    detail("Bereikbaar", shared.places.map(\.group))
+                    detail("Instellingenbestand geschreven", readableGroups)
+                    Text("Toetsenbord laatst gezien: \(keyboardSeenAt > 0 ? Date(timeIntervalSince1970: keyboardSeenAt).formatted(date: .abbreviated, time: .standard) : "nooit")")
+                }
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                Button("Opnieuw controleren", action: sync)
             }
         } header: {
             Text("Status")
         }
+    }
+
+    private func detail(_ title: String, _ values: [String]) -> some View {
+        Text("\(title): \(values.isEmpty ? "geen" : values.joined(separator: ", "))")
     }
 
     private var languageSection: some View {

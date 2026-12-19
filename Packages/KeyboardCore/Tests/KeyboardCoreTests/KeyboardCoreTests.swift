@@ -261,13 +261,23 @@ final class LexiconTests: XCTestCase {
         XCTAssertTrue(UserLexicon(storageURL: url).isLearned("fietsenmaker"))
     }
 
-    func testSettingsSyncThroughOwnFileNewestWins() {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private func tempContainer() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    private func freshSettings(_ name: String) -> KeyboardSettings {
+        KeyboardSettings(defaults: UserDefaults(suiteName: "\(name)-\(UUID().uuidString)")!)
+    }
+
+    func testSettingsSyncThroughOwnFileNewestWins() throws {
+        let dir = tempContainer()
         let file = SettingsFile(container: dir)
         XCTAssertTrue(file.url.path.hasSuffix("nl.correct.keyboard/settings.plist"))
 
-        let app = KeyboardSettings(defaults: UserDefaults(suiteName: "app-\(UUID().uuidString)")!)
-        let keyboard = KeyboardSettings(defaults: UserDefaults(suiteName: "kb-\(UUID().uuidString)")!)
+        let app = freshSettings("app")
+        let keyboard = freshSettings("kb")
+        app.sync(with: file, heartbeat: KeyboardSettings.Key.appSeenAt)
+        keyboard.sync(with: file, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
 
         keyboard.numberRow = false
         Thread.sleep(forTimeInterval: 0.01)
@@ -278,7 +288,7 @@ final class LexiconTests: XCTestCase {
         XCTAssertNotNil(seen[KeyboardSettings.Key.appSeenAt])
 
         Thread.sleep(forTimeInterval: 0.01)
-        keyboard.barMode = .hidden                 // now the keyboard changed last
+        keyboard.barMode = .hidden                 // now the keyboard changed something else
         keyboard.sync(with: file, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
         let fromFile = app.sync(with: file, heartbeat: KeyboardSettings.Key.appSeenAt)
         XCTAssertEqual(app.barMode, .hidden)
@@ -287,6 +297,103 @@ final class LexiconTests: XCTestCase {
 
         // Only our own folder exists in the container.
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["nl.correct.keyboard"])
+    }
+
+    /// The app's @AppStorage writes straight into UserDefaults, without our setters.
+    func testDirectWritesAreStampedAndSynced() {
+        let file = SettingsFile(container: tempContainer())
+        let app = freshSettings("app")
+        let keyboard = freshSettings("kb")
+        app.sync(with: file)
+        keyboard.sync(with: file)
+
+        app.defaults.set(true, forKey: KeyboardSettings.Key.numberRow)
+        app.defaults.set("nl,de", forKey: KeyboardSettings.Key.languages)
+        app.sync(with: file, heartbeat: KeyboardSettings.Key.appSeenAt)
+        keyboard.sync(with: file, heartbeat: KeyboardSettings.Key.keyboardSeenAt)
+        XCTAssertTrue(keyboard.numberRow)
+        XCTAssertEqual(keyboard.languages, [.dutch, .german])
+    }
+
+    /// Each side changing a different setting must not undo the other's change.
+    func testChangesOnBothSidesMergePerSetting() {
+        let file = SettingsFile(container: tempContainer())
+        let app = freshSettings("app")
+        let keyboard = freshSettings("kb")
+        app.sync(with: file)
+        keyboard.sync(with: file)
+
+        keyboard.autocorrect = false               // changed in the keyboard, not yet synced
+        Thread.sleep(forTimeInterval: 0.01)
+        app.numberRow = true                       // changed later in the app
+        app.sync(with: file)
+        keyboard.sync(with: file)
+        app.sync(with: file)
+
+        for side in [app, keyboard] {
+            XCTAssertFalse(side.autocorrect)
+            XCTAssertTrue(side.numberRow)
+        }
+    }
+
+    /// Syncing over and over without changes must not make either side "newer".
+    func testRepeatedSyncsDoNotStampAnything() {
+        let file = SettingsFile(container: tempContainer())
+        let app = freshSettings("app")
+        let keyboard = freshSettings("kb")
+        app.numberRow = true
+        for _ in 0..<3 {
+            app.sync(with: file)
+            keyboard.sync(with: file)
+        }
+        let stamps = app.stamps
+        Thread.sleep(forTimeInterval: 0.01)
+        app.sync(with: file)
+        keyboard.sync(with: file)
+        XCTAssertEqual(app.stamps, stamps)
+        XCTAssertEqual(keyboard.stamps, stamps)
+    }
+
+    /// App and keyboard signed with different group lists: writing to every reachable group still meets.
+    func testSyncAcrossSeveralGroups() {
+        let shared = tempContainer()
+        let onlyApp = tempContainer()
+        let app = freshSettings("app")
+        let keyboard = freshSettings("kb")
+        app.barMode = .hidden
+        app.sync(with: [SettingsFile(container: onlyApp), SettingsFile(container: shared)])
+        keyboard.sync(with: [SettingsFile(container: shared)])
+        XCTAssertEqual(keyboard.barMode, .hidden)
+    }
+
+    /// Files written by the previous version (one modifiedAt for everything) are still understood.
+    func testReadsLegacyFile() {
+        let file = SettingsFile(container: tempContainer())
+        file.save([KeyboardSettings.Key.modifiedAt: Date().timeIntervalSince1970,
+                   KeyboardSettings.Key.numberRow: true])
+        let keyboard = freshSettings("kb")
+        keyboard.sync(with: file)
+        XCTAssertTrue(keyboard.numberRow)
+    }
+
+    func testSharedSettingsKeepsOnlyReachableGroups() {
+        let dir = tempContainer()
+        let shared = SharedSettings(candidates: ["group.a", "group.b"]) { $0 == "group.b" ? dir : nil }
+        XCTAssertEqual(shared.places.map(\.group), ["group.b"])
+        XCTAssertEqual(shared.readableGroups, [])
+        freshSettings("x").sync(with: shared.files)
+        XCTAssertEqual(shared.readableGroups, ["group.b"])
+    }
+
+    func testAppGroupFromCodeSignature() {
+        // Our own string literals come first in a real binary, in any order.
+        let entitlements = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>"
+            + "<key>application-identifier</key><string>ABC.nl.correct.app</string>"
+            + "<key>com.apple.security.application-groups</key>"
+            + "<array><string>group.krava.one</string><string>group.krava.two</string></array></dict></plist>"
+        let binary = Data(("\u{0}</plist>\u{0}<?xml\u{0}junk" + "\u{0}\u{1}\u{2}" + entitlements + "\u{0}").utf8)
+        XCTAssertEqual(AppGroup.groups(inExecutable: binary), ["group.krava.one", "group.krava.two"])
+        XCTAssertEqual(AppGroup.groups(inExecutable: Data("unsigned".utf8)), [])
     }
 
     func testAppGroupFromProvisioningProfile() {

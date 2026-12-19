@@ -1,0 +1,365 @@
+import UIKit
+import XCTest
+import KeyboardCore
+
+/// A text field as the keyboard sees it.
+final class MockProxy: NSObject, UITextDocumentProxy {
+    /// Everything before the cursor.
+    var text = ""
+
+    var documentContextBeforeInput: String? { text.isEmpty ? nil : text }
+    var documentContextAfterInput: String? { nil }
+    var selectedText: String? { nil }
+    var documentInputMode: UITextInputMode? { nil }
+    var documentIdentifier = UUID()
+    var hasText: Bool { !text.isEmpty }
+
+    func insertText(_ string: String) { text += string }
+    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+    func adjustTextPosition(byCharacterOffset offset: Int) {}
+    func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+    func unmarkText() {}
+
+    var autocapitalizationType: UITextAutocapitalizationType = .sentences
+    var autocorrectionType: UITextAutocorrectionType = .default
+    var spellCheckingType: UITextSpellCheckingType = .default
+    var keyboardType: UIKeyboardType = .default
+    var keyboardAppearance: UIKeyboardAppearance = .default
+    var returnKeyType: UIReturnKeyType = .default
+}
+
+/// Drives the real keyboard controller: types, flips settings in its panel, and syncs with
+/// an "app" through a settings file, exactly as on a phone (minus the phone).
+final class KeyboardControllerTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var container: URL!
+    private var scratch: URL!
+    private var proxy: MockProxy!
+
+    override func setUp() {
+        super.setUp()
+        defaults = UserDefaults(suiteName: "kbtest-\(UUID().uuidString)")!
+        KeyboardViewController.settingsStore = defaults
+        container = FileManager.default.temporaryDirectory.appendingPathComponent("group-\(UUID().uuidString)")
+        scratch = FileManager.default.temporaryDirectory.appendingPathComponent("kb-\(UUID().uuidString)")
+        proxy = MockProxy()
+    }
+
+    // MARK: Helpers
+
+    /// Settings as the user left them before the keyboard opened.
+    private func preset(_ configure: (KeyboardSettings) -> Void) {
+        configure(KeyboardSettings(defaults: defaults))
+    }
+
+    private func makeKeyboard(fullAccess: Bool = true) -> KeyboardViewController {
+        let vc = KeyboardViewController()
+        vc.proxyOverride = proxy
+        let container = self.container!
+        vc.sharedOverride = SharedSettings(candidates: ["group.test"]) { _ in container }
+        vc.lexiconURLOverride = scratch.appendingPathComponent("lexicon.json")
+        vc.fullAccessOverride = fullAccess
+        vc.loadViewIfNeeded()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 300)
+        vc.viewWillAppear(false)
+        vc.view.layoutIfNeeded()
+        return vc
+    }
+
+    private func type(_ text: String, in vc: KeyboardViewController) {
+        for ch in text {
+            switch ch {
+            case " ": vc.keysView(vc.testKeysView, didTrigger: .space)
+            case "\n": vc.keysView(vc.testKeysView, didTrigger: .returnKey)
+            default: vc.keysView(vc.testKeysView, didTrigger: .character(String(ch).lowercased()))
+            }
+        }
+    }
+
+    private func backspace(_ vc: KeyboardViewController) {
+        vc.keysView(vc.testKeysView, didTrigger: .backspace)
+    }
+
+    private func views<T: UIView>(_ type: T.Type, in root: UIView) -> [T] {
+        root.subviews.flatMap { sub -> [T] in ((sub as? T).map { [$0] } ?? []) + views(type, in: sub) }
+    }
+
+    private func panelSwitch(_ label: String, in vc: KeyboardViewController) throws -> UISwitch {
+        try XCTUnwrap(views(UISwitch.self, in: vc.testSettingsPanel).first { $0.accessibilityLabel == label },
+                      "No switch '\(label)' in the settings panel")
+    }
+
+    private func flip(_ label: String, in vc: KeyboardViewController) throws {
+        let control = try panelSwitch(label, in: vc)
+        control.isOn.toggle()
+        control.sendActions(for: .valueChanged)
+    }
+
+    private func tapDone(_ vc: KeyboardViewController) throws {
+        let done = try XCTUnwrap(views(UIButton.self, in: vc.testSettingsPanel).first { $0.title(for: .normal) == "Klaar" })
+        done.sendActions(for: .touchUpInside)
+    }
+
+    private var appFile: SettingsFile { SettingsFile(container: container) }
+
+    // MARK: Typing
+
+    func testAutocapitalizesAndAutocorrects() {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        type("dont ", in: vc)
+        XCTAssertEqual(proxy.text, "Don't ")
+    }
+
+    func testBackspaceUndoesTheCorrection() {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        type("dont ", in: vc)
+        backspace(vc)
+        XCTAssertEqual(proxy.text, "Dont")
+    }
+
+    func testAutocorrectOffLeavesWordsAlone() {
+        preset {
+            $0.languages = [.english]
+            $0.autocorrect = false
+        }
+        let vc = makeKeyboard()
+        type("dont ", in: vc)
+        XCTAssertEqual(proxy.text, "Dont ")
+    }
+
+    func testAutoCapitalizeSetting() {
+        preset { $0.languages = [.english] }
+        type("hello", in: makeKeyboard())
+        XCTAssertEqual(proxy.text, "Hello")
+
+        proxy.text = ""
+        preset { $0.autoCapitalize = false }
+        type("hello", in: makeKeyboard())
+        XCTAssertEqual(proxy.text, "hello")
+    }
+
+    func testDoubleSpacePeriodSetting() {
+        preset { $0.languages = [.english] }
+        type("hello  ", in: makeKeyboard())
+        XCTAssertEqual(proxy.text, "Hello. ")
+
+        proxy.text = ""
+        preset { $0.doubleSpacePeriod = false }
+        type("hello  ", in: makeKeyboard())
+        XCTAssertEqual(proxy.text, "Hello  ")
+    }
+
+    func testGrammarSetting() {
+        preset { $0.languages = [.dutch] }
+        let vc = makeKeyboard()
+        type("ik wordt ", in: vc)
+        guard case .grammar? = vc.testSlots[1]?.kind else {
+            return XCTFail("Expected a grammar fix in the middle slot, got \(String(describing: vc.testSlots[1]))")
+        }
+
+        proxy.text = ""
+        preset { $0.grammar = false }
+        let off = makeKeyboard()
+        type("ik wordt ", in: off)
+        if case .grammar? = off.testSlots[1]?.kind { XCTFail("Grammar is off but still suggested") }
+    }
+
+    func testGrammarAutoApplySetting() {
+        preset {
+            $0.languages = [.dutch]
+            $0.grammarAutoApply = true
+        }
+        let vc = makeKeyboard()
+        type("ik wordt ", in: vc)
+        XCTAssertEqual(proxy.text, "Ik word ")
+    }
+
+    // MARK: Layout settings
+
+    func testNumberRowSetting() {
+        let without = makeKeyboard()
+        XCTAssertEqual(without.testLayout.rows.count, 4)
+
+        preset { $0.numberRow = true }
+        let with = makeKeyboard()
+        XCTAssertEqual(with.testLayout.rows.count, 5)
+        XCTAssertTrue(with.testLayout.rows[0].isNumberRow)
+        XCTAssertGreaterThan(with.testHeight, without.testHeight)
+    }
+
+    func testBarModeSetting() {
+        let compact = makeKeyboard()
+        XCTAssertTrue(compact.testStripVisible)
+
+        preset { $0.barMode = .hidden }
+        let hidden = makeKeyboard()
+        XCTAssertFalse(hidden.testStripVisible)
+        XCTAssertLessThan(hidden.testHeight, compact.testHeight)
+    }
+
+    func testSuggestionsOffHidesTheStrip() {
+        preset { $0.suggestions = false }
+        XCTAssertFalse(makeKeyboard().testStripVisible)
+    }
+
+    func testLanguageSwitching() {
+        preset {
+            $0.languages = [.dutch, .english]
+            $0.currentLanguage = .dutch
+        }
+        let vc = makeKeyboard()
+        XCTAssertEqual(vc.testLanguage, .dutch)
+        XCTAssertTrue(vc.testSpaceTitle.contains("Nederlands"))
+
+        vc.keysView(vc.testKeysView, switchLanguageForward: true)
+        XCTAssertEqual(vc.testLanguage, .english)
+        XCTAssertTrue(vc.testSpaceTitle.contains("English"))
+        XCTAssertEqual(KeyboardSettings(defaults: defaults).currentLanguage, .english, "Language choice is not remembered")
+    }
+
+    func testSingleLanguageHasPlainSpaceTitle() {
+        preset { $0.languages = [.german] }
+        let vc = makeKeyboard()
+        XCTAssertEqual(vc.testLanguage, .german)
+        XCTAssertEqual(vc.testSpaceTitle, "Deutsch")
+        XCTAssertEqual(vc.testLayout.rows[0].keys.prefix(6).compactMap { key -> String? in
+            if case .character(let c) = key.action { return c } else { return nil }
+        }.joined(), "qwertz")
+    }
+
+    // MARK: The settings panel inside the keyboard
+
+    func testEveryPanelSwitchChangesItsSetting() throws {
+        let vc = makeKeyboard()
+        vc.keysViewOpenSettings(vc.testKeysView)
+        XCTAssertTrue(vc.testShowingSettings)
+
+        let checks: [(String, (KeyboardSettings) -> Bool)] = [
+            ("Autocorrectie", { $0.autocorrect }),
+            ("Voorstellen", { $0.suggestions }),
+            ("Grammaticacontrole", { $0.grammar }),
+            ("Grammatica automatisch toepassen", { $0.grammarAutoApply }),
+            ("Automatische hoofdletters", { $0.autoCapitalize }),
+            ("Dubbele spatie = punt", { $0.doubleSpacePeriod }),
+            ("Cijferrij", { $0.numberRow }),
+            ("Haptiek", { $0.haptics }),
+            ("Klikgeluid", { $0.sounds }),
+            ("Deutsch", { $0.languages.contains(.german) })
+        ]
+        for (label, read) in checks {
+            let before = read(vc.testSettings)
+            XCTAssertEqual(try panelSwitch(label, in: vc).isOn, before, "Switch '\(label)' shows the wrong state")
+            try flip(label, in: vc)
+            XCTAssertNotEqual(read(vc.testSettings), before, "Switch '\(label)' did nothing")
+            XCTAssertNotEqual(read(KeyboardSettings(defaults: defaults)), before, "Switch '\(label)' was not saved")
+        }
+
+        let bar = try XCTUnwrap(views(UISegmentedControl.self, in: vc.testSettingsPanel).first)
+        bar.selectedSegmentIndex = 1
+        bar.sendActions(for: .valueChanged)
+        XCTAssertEqual(vc.testSettings.barMode, .hidden)
+    }
+
+    func testPanelChangesShowAfterClosing() throws {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        vc.keysViewOpenSettings(vc.testKeysView)
+        try flip("Cijferrij", in: vc)
+        try flip("Autocorrectie", in: vc)
+        try tapDone(vc)
+
+        XCTAssertFalse(vc.testShowingSettings)
+        XCTAssertFalse(vc.testKeysView.isHidden)
+        XCTAssertEqual(vc.testLayout.rows.count, 5)
+        type("dont ", in: vc)
+        XCTAssertEqual(proxy.text, "Dont ", "Autocorrect was switched off in the panel")
+
+        // And they survive the keyboard being closed and opened again.
+        let again = makeKeyboard()
+        XCTAssertEqual(again.testLayout.rows.count, 5)
+    }
+
+    func testLastLanguageCannotBeSwitchedOff() throws {
+        preset { $0.languages = [.dutch] }
+        let vc = makeKeyboard()
+        vc.keysViewOpenSettings(vc.testKeysView)
+        try flip("Nederlands", in: vc)
+        XCTAssertEqual(vc.testSettings.languages, [.dutch])
+    }
+
+    func testEmojiPanelGearOpensSettings() {
+        let vc = makeKeyboard()
+        vc.keysView(vc.testKeysView, didTrigger: .emoji)
+        vc.emojiPanelDidTapSettings(EmojiPanelView())
+        XCTAssertTrue(vc.testShowingSettings)
+    }
+
+    // MARK: Sync with the app
+
+    func testAppChangesReachAnOpenKeyboard() {
+        let vc = makeKeyboard()
+        XCTAssertEqual(vc.testLayout.rows.count, 4)
+
+        // What the app does: @AppStorage writes UserDefaults, then it syncs.
+        let app = KeyboardSettings(defaults: UserDefaults(suiteName: "app-\(UUID().uuidString)")!)
+        app.sync(with: [appFile], heartbeat: KeyboardSettings.Key.appSeenAt)
+        app.defaults.set(true, forKey: KeyboardSettings.Key.numberRow)
+        app.defaults.set(SuggestionBarMode.hidden.rawValue, forKey: KeyboardSettings.Key.barMode)
+        app.defaults.set("en,fr", forKey: KeyboardSettings.Key.languages)
+        app.sync(with: [appFile], heartbeat: KeyboardSettings.Key.appSeenAt)
+
+        vc.viewWillAppear(false)
+        XCTAssertEqual(vc.testLayout.rows.count, 5)
+        XCTAssertFalse(vc.testStripVisible)
+        XCTAssertEqual(vc.testLanguage, .english)
+        XCTAssertTrue(vc.testSyncStatus.connected)
+    }
+
+    func testAppChangesArriveWhileTyping() {
+        let vc = makeKeyboard()
+        let app = KeyboardSettings(defaults: UserDefaults(suiteName: "app-\(UUID().uuidString)")!)
+        app.sync(with: [appFile])
+        app.defaults.set(true, forKey: KeyboardSettings.Key.numberRow)
+        app.sync(with: [appFile])
+
+        Thread.sleep(forTimeInterval: 2.1)
+        vc.textDidChange(nil)
+        XCTAssertEqual(vc.testLayout.rows.count, 5)
+    }
+
+    func testKeyboardChangesReachTheApp() throws {
+        let app = KeyboardSettings(defaults: UserDefaults(suiteName: "app-\(UUID().uuidString)")!)
+        app.sync(with: [appFile], heartbeat: KeyboardSettings.Key.appSeenAt)
+
+        let vc = makeKeyboard()
+        vc.keysViewOpenSettings(vc.testKeysView)
+        try flip("Cijferrij", in: vc)
+        try flip("Haptiek", in: vc)
+
+        let contents = app.sync(with: [appFile], heartbeat: KeyboardSettings.Key.appSeenAt)
+        XCTAssertTrue(app.numberRow)
+        XCTAssertFalse(app.haptics)
+        XCTAssertTrue(app.defaults.bool(forKey: KeyboardSettings.Key.numberRow), "@AppStorage would not see it")
+        XCTAssertNotNil(contents[KeyboardSettings.Key.keyboardSeenAt])
+    }
+
+    func testOnlyOurOwnFolderIsWrittenInTheGroup() throws {
+        let vc = makeKeyboard()
+        vc.keysViewOpenSettings(vc.testKeysView)
+        try flip("Cijferrij", in: vc)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: container.path), ["nl.correct.keyboard"])
+    }
+
+    func testStatusTextExplainsWhatIsWrong() {
+        var status = KeyboardSyncStatus(fullAccess: false, candidates: ["group.x"], reachable: ["group.x"], readable: [])
+        XCTAssertTrue(SettingsPanelView.statusText(status).contains("Volledige toegang staat uit"))
+        status.fullAccess = true
+        status.reachable = []
+        XCTAssertTrue(SettingsPanelView.statusText(status).contains("geen gedeelde App Group"))
+        status.reachable = ["group.x"]
+        status.appSeenAt = Date().timeIntervalSince1970
+        XCTAssertTrue(SettingsPanelView.statusText(status).contains("Verbonden"))
+    }
+}

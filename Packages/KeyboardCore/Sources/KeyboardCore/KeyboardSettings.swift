@@ -30,6 +30,9 @@ public final class KeyboardSettings {
         /// Heartbeats in the shared file, so each side can show the other is connected.
         public static let keyboardSeenAt = "keyboardSeenAt"
         public static let appSeenAt = "appSeenAt"
+        /// Per-setting change times, and the values seen at the last sync.
+        public static let stamps = "stamps"
+        static let baseline = "syncBaseline"
 
         /// Everything that is synced between app and keyboard.
         public static let synced = [autocorrect, suggestions, barMode, grammar, grammarAutoApply, autoCapitalize,
@@ -37,56 +40,126 @@ public final class KeyboardSettings {
                                     resetLexiconToken]
     }
 
-    /// The synced settings plus their timestamp, as written to the shared file.
-    public func snapshot() -> [String: Any] {
-        var result: [String: Any] = [Key.modifiedAt: defaults.double(forKey: Key.modifiedAt)]
-        for key in Key.synced {
-            if let value = defaults.object(forKey: key) { result[key] = value }
+    // MARK: - Sync
+
+    /// Per setting: when it last changed. Lets app and keyboard each change different
+    /// settings without one side's older copy overwriting the other's.
+    public var stamps: [String: Double] {
+        (defaults.dictionary(forKey: Key.stamps) as? [String: Double]) ?? [:]
+    }
+
+    /// Stamps settings that changed behind our back (the app's @AppStorage writes straight
+    /// into UserDefaults), by comparing with the values seen at the previous sync.
+    public func noteChanges(now: Double = Date().timeIntervalSince1970) {
+        var stamps = self.stamps
+        var baseline = defaults.dictionary(forKey: Key.baseline) ?? [:]
+        let firstRun = baseline.isEmpty
+        if firstRun, stamps.isEmpty {
+            // Coming from the version with one timestamp for everything.
+            let legacy = defaults.double(forKey: Key.modifiedAt)
+            if legacy > 0 {
+                for key in Key.synced { stamps[key] = legacy }
+            }
         }
+        for key in Key.synced {
+            guard let value = defaults.object(forKey: key) else { continue }
+            if !firstRun, !Self.same(baseline[key], value) { stamps[key] = now }
+            baseline[key] = value
+        }
+        defaults.set(stamps, forKey: Key.stamps)
+        defaults.set(baseline, forKey: Key.baseline)
+    }
+
+    /// Two-way sync with the shared file(s). Per setting, the newest change wins.
+    /// `heartbeat` (keyboardSeenAt / appSeenAt) tells the other side we exist.
+    /// Writes to every file given (one per reachable App Group) and returns the merged contents.
+    @discardableResult
+    public func sync(with files: [SettingsFile], heartbeat: String? = nil,
+                     now: Double = Date().timeIntervalSince1970) -> [String: Any] {
+        noteChanges(now: now)
+        var stamps = self.stamps
+        var baseline = defaults.dictionary(forKey: Key.baseline) ?? [:]
+
+        // Newest value per setting across all files.
+        let loaded = files.map { $0.load() }
+        var theirValue: [String: Any] = [:]
+        var theirStamp: [String: Double] = [:]
+        var seen: [String: Double] = [:]
+        for contents in loaded.compactMap({ $0 }) {
+            let fileStamps = Self.fileStamps(contents)
+            for key in Key.synced {
+                guard let value = contents[key], let stamp = fileStamps[key], stamp > (theirStamp[key] ?? -1) else { continue }
+                theirValue[key] = value
+                theirStamp[key] = stamp
+            }
+            for key in [Key.appSeenAt, Key.keyboardSeenAt] {
+                if let t = contents[key] as? Double { seen[key] = max(seen[key] ?? 0, t) }
+            }
+        }
+
+        // Take over what the other side changed more recently.
+        for (key, stamp) in theirStamp where stamp > (stamps[key] ?? 0) {
+            defaults.set(theirValue[key], forKey: key)
+            stamps[key] = stamp
+            baseline[key] = theirValue[key]
+        }
+        defaults.set(stamps, forKey: Key.stamps)
+        defaults.set(baseline, forKey: Key.baseline)
+
+        // What every file should hold now.
+        var merged: [String: Any] = [Key.stamps: stamps]
+        for key in Key.synced where stamps[key] != nil {
+            if let value = defaults.object(forKey: key) { merged[key] = value }
+        }
+        merged[Key.modifiedAt] = stamps.values.max() ?? 0
+        for (key, t) in seen { merged[key] = t }
+        if let heartbeat { merged[heartbeat] = now }
+
+        for (file, contents) in zip(files, loaded) {
+            let current = contents ?? [:]
+            let stale = Self.fileStamps(current) != stamps
+                || Key.synced.contains { key in stamps[key] != nil && !Self.same(current[key], merged[key]) }
+            // Heartbeats are refreshed at most every 30 s, so frequent syncs don't keep rewriting the file.
+            let beat = heartbeat.map { now - ((current[$0] as? Double) ?? 0) > 30 } ?? false
+            if stale || beat || contents == nil { file.save(merged) }
+        }
+        return merged
+    }
+
+    @discardableResult
+    public func sync(with file: SettingsFile, heartbeat: String? = nil) -> [String: Any] {
+        sync(with: [file], heartbeat: heartbeat)
+    }
+
+    /// Stamps in a file; files from the older version only have one `modifiedAt`.
+    static func fileStamps(_ contents: [String: Any]) -> [String: Double] {
+        if let stamps = contents[Key.stamps] as? [String: Double] { return stamps }
+        guard let legacy = contents[Key.modifiedAt] as? Double, legacy > 0 else { return [:] }
+        var result: [String: Double] = [:]
+        for key in Key.synced where contents[key] != nil { result[key] = legacy }
         return result
     }
 
-    /// Takes over `snapshot` when it is newer than what we have. Returns true when it did.
-    @discardableResult
-    public func apply(_ snapshot: [String: Any]) -> Bool {
-        let theirs = (snapshot[Key.modifiedAt] as? Double) ?? 0
-        guard theirs > defaults.double(forKey: Key.modifiedAt) else { return false }
-        for key in Key.synced {
-            if let value = snapshot[key] { defaults.set(value, forKey: key) }
-        }
-        defaults.set(theirs, forKey: Key.modifiedAt)
-        return true
-    }
-
-    /// Two-way sync with the shared file: whichever side changed last wins.
-    /// `heartbeat` (keyboardSeenAt / appSeenAt) is stamped into the file so the other side can tell we exist.
-    /// Returns the file's contents after syncing.
-    @discardableResult
-    public func sync(with file: SettingsFile, heartbeat: String? = nil) -> [String: Any] {
-        var contents = file.load() ?? [:]
-        apply(contents)
-        let mine = defaults.double(forKey: Key.modifiedAt)
-        var changed = false
-        if mine > ((contents[Key.modifiedAt] as? Double) ?? 0) {
-            for (key, value) in snapshot() { contents[key] = value }
-            changed = true
-        }
-        if let heartbeat {
-            contents[heartbeat] = Date().timeIntervalSince1970
-            changed = true
-        }
-        if changed { file.save(contents) }
-        return contents
-    }
-
-    /// Marks the settings as changed now.
-    public func touch() {
-        defaults.set(Date().timeIntervalSince1970, forKey: Key.modifiedAt)
+    /// Value equality for plist values, also across Bool/NSNumber bridging.
+    static func same(_ a: Any?, _ b: Any?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        if let x = a as? String, let y = b as? String { return x == y }
+        if let x = a as? Bool, let y = b as? Bool { return x == y }
+        if let x = a as? Int, let y = b as? Int { return x == y }
+        if let x = a as? Double, let y = b as? Double { return x == y }
+        return String(describing: a) == String(describing: b)
     }
 
     private func store(_ value: Any, _ key: String) {
         defaults.set(value, forKey: key)
-        touch()
+        let now = Date().timeIntervalSince1970
+        var stamps = self.stamps
+        stamps[key] = now
+        defaults.set(stamps, forKey: Key.stamps)
+        var baseline = defaults.dictionary(forKey: Key.baseline) ?? [:]
+        if !baseline.isEmpty { baseline[key] = value }
+        defaults.set(baseline, forKey: Key.baseline)
+        defaults.set(now, forKey: Key.modifiedAt)
     }
 
     public let defaults: UserDefaults

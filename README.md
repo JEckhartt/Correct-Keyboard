@@ -27,7 +27,10 @@ Keyboard/                Keyboard extension (UIKit)
   Views/KeysView           Layout + álle touch-afhandeling (roll-over, accenten, trackpad)
   Views/SuggestionStrip    De smalle balk; middelste vak = wat spatie doet
   Views/EmojiPanelView     Emoji-paneel
+  Views/SettingsPanelView  Instellingen ín het toetsenbord, met verbindingsstatus
   Engine/                  UITextChecker-brug, haptiek
+KeyboardTests/           Tests op een iPhone-simulator: de echte controller typt, zet
+                         elke instelling om en synchroniseert met een "app"
 Packages/KeyboardCore/   Platformonafhankelijke kern + tests
   TypoModel                Gewogen Damerau-Levenshtein met toetsafstanden
   SuggestionEngine         Beslist wat er gecorrigeerd/voorgesteld wordt
@@ -48,7 +51,7 @@ open Correct.xcodeproj
 
 1. Kies bij beide targets je team onder *Signing & Capabilities* (of vul `DEVELOPMENT_TEAM` in `project.yml` in).
 2. Wil je eigen bundle-ID's? Pas `nl.correct.app` en `group.nl.correct.keyboard` aan in
-   `project.yml` **én** `KeyboardSettings.appGroup` in de kern.
+   `project.yml` (en eventueel `AppGroup.projectDefault` in de kern).
 3. Run het `Correct`-schema op je iPhone, open de app en volg de stappen.
 
 Tests van de kern draaien ook zonder Xcode (macOS of Linux):
@@ -57,17 +60,23 @@ Tests van de kern draaien ook zonder Xcode (macOS of Linux):
 cd Packages/KeyboardCore && swift test
 ```
 
+De toetsenbordtests (`CorrectKeyboardTests`) draaien in Xcode met ⌘U op een simulator, en in CI bij elke push.
+
 ## Instellingen
 
 Instellen kan op twee plekken:
 
 - **In het toetsenbord zelf:** houd de emoji-toets ingedrukt (of tik op het tandwiel in het emoji-paneel).
   Dit werkt altijd, ook zonder volledige toegang.
-- **In de app:** wordt gedeeld met het toetsenbord via een App Group. Dat vraagt *volledige toegang*, en een
-  installatie die de App Group behoudt (Xcode of TestFlight; Sideloadly/AltStore met een gratis Apple ID vaak niet).
-  Bovenaan in de app zie je of het toetsenbord verbonden is.
+- **In de app:** wordt gedeeld met het toetsenbord via een App Group. Dat vraagt *volledige toegang* en een
+  installatie waarin app én toetsenbord een App Group hebben.
+  Bovenaan in de app zie je of het toetsenbord verbonden is; onder *Technische details* staat welke App Groups
+  de installatie heeft, welke bereikbaar zijn en wanneer het toetsenbord voor het laatst iets liet horen.
+  Onderaan het paneel in het toetsenbord staat hetzelfde vanaf de andere kant.
 
-Wie het laatst iets wijzigde wint; beide kanten worden gesynchroniseerd zodra het toetsenbord opent.
+Per instelling wint de laatste wijziging, dus wat je in de app en in het toetsenbord omzet zit elkaar niet in de
+weg. Het toetsenbord synchroniseert als het opent, als je het paneel opent en tijdens het typen (hooguit elke 2 s);
+de app als hij opent en elke 2 s zolang hij openstaat.
 
 ### Opslag en de App Group
 
@@ -77,7 +86,11 @@ Sideload-tools (zoals KravaSign) geven vaak al je apps dezelfde App Group. Daaro
   Er wordt geen SwiftData of Core Data gebruikt.
 - In de App Group komt alleen één eigen bestand: `nl.correct.keyboard/settings.plist`. Niets anders in de
   groep wordt gelezen, gewijzigd of verwijderd, en de gedeelde UserDefaults van de groep worden niet gebruikt.
-- Welke App Group de installatie echt heeft, leest de app uit het meegeleverde provisioning profile.
+- Welke App Group(s) de installatie echt heeft, leest de app uit zijn eigen code-handtekening, het meegeleverde
+  provisioning profile en `ALTAppGroups`. Het bestand komt in elke bereikbare groep, zodat app en toetsenbord
+  elkaar ook vinden als ze met verschillende groepen zijn gesigneerd.
+- De IPA is nep-gesigneerd mét entitlements, zodat signeer-tools die de entitlements van een app overnemen
+  ook het toetsenbord een App Group geven.
 
 ## Privacy
 

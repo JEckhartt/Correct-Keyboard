@@ -41,15 +41,46 @@ public struct SettingsFile {
     }
 }
 
-/// Finds the App Group this install is really signed with. Re-signing tools replace
-/// the group from project.yml, so it is read from the embedded provisioning profile.
+/// Finds the App Group(s) this install is really signed with. Re-signing tools replace
+/// the group from project.yml, so we look at what the signature and profile actually say.
 public enum AppGroup {
     public static let projectDefault = "group.nl.correct.keyboard"
 
+    /// Every group this install might have, most trustworthy first: the entitlements in our own
+    /// code signature, the embedded provisioning profile, AltStore's ALTAppGroups, the project default.
+    public static func candidates(bundle: Bundle = .main) -> [String] {
+        var list = groups(inExecutableOf: bundle) + groups(inProfileOf: bundle)
+        if let alt = bundle.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] { list += alt }
+        list.append(projectDefault)
+        var seen = Set<String>()
+        return list.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
     public static func identifier(bundle: Bundle = .main) -> String {
-        if let fromProfile = groups(inProfileOf: bundle).first { return fromProfile }
-        if let alt = bundle.object(forInfoDictionaryKey: "ALTAppGroups") as? [String], let first = alt.first { return first }
-        return projectDefault
+        candidates(bundle: bundle).first ?? projectDefault
+    }
+
+    /// The groups in our own executable's code signature: exactly what the system grants us.
+    static func groups(inExecutableOf bundle: Bundle) -> [String] {
+        guard let url = bundle.executableURL,
+              let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return [] }
+        return groups(inExecutable: data)
+    }
+
+    /// The code signature holds the entitlements as an XML plist with the groups at the top level.
+    public static func groups(inExecutable data: Data) -> [String] {
+        let key = "com.apple.security.application-groups"
+        var from = data.startIndex
+        while let start = data.range(of: Data("<?xml".utf8), in: from..<data.endIndex),
+              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex) {
+            if let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
+               let groups = plist[key] as? [String] {
+                return groups
+            }
+            // Not it (our own string literals also contain "<?xml"): try the next one.
+            from = start.upperBound
+        }
+        return []
     }
 
     /// Groups listed in `embedded.mobileprovision` of the bundle, or of the containing
@@ -71,10 +102,50 @@ public enum AppGroup {
     public static func groups(inProfile data: Data) -> [String] {
         guard let start = data.range(of: Data("<?xml".utf8)),
               let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
-              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
               let entitlements = plist["Entitlements"] as? [String: Any],
               let groups = entitlements["com.apple.security.application-groups"] as? [String]
         else { return [] }
         return groups
+    }
+}
+
+/// Where app and keyboard meet: our settings file in every App Group container we can reach.
+/// Writing to all of them means it still works when the app and the keyboard were signed with
+/// different group lists. Only our own `nl.correct.keyboard/` folder is touched in each.
+public struct SharedSettings {
+    public struct Place {
+        public let group: String
+        public let file: SettingsFile
+    }
+
+    /// Groups this install might have (see `AppGroup.candidates`).
+    public let candidates: [String]
+    /// The candidates the system gave us a container for.
+    public let places: [Place]
+
+    public var files: [SettingsFile] { places.map(\.file) }
+
+    public init(candidates: [String], containerURL: (String) -> URL?) {
+        self.candidates = candidates
+        places = candidates.compactMap { group in
+            containerURL(group).map { Place(group: group, file: SettingsFile(container: $0)) }
+        }
+    }
+
+    /// The real thing: our own bundle's groups and `FileManager`.
+    public static func current(bundle: Bundle = .main) -> SharedSettings {
+        SharedSettings(candidates: AppGroup.candidates(bundle: bundle)) { group in
+            #if canImport(Darwin)
+            return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+            #else
+            return nil
+            #endif
+        }
+    }
+
+    /// Groups whose settings file exists and can be read, after a sync.
+    public var readableGroups: [String] {
+        places.filter { $0.file.load() != nil }.map(\.group)
     }
 }
