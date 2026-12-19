@@ -7,6 +7,19 @@ public enum SuggestionBarMode: String, CaseIterable, Codable, Sendable {
     case hidden
 }
 
+/// How hard a key press taps back.
+public enum HapticStrength: String, CaseIterable, Codable, Sendable {
+    case light, medium, strong
+
+    public var displayName: String {
+        switch self {
+        case .light: return "Licht"
+        case .medium: return "Middel"
+        case .strong: return "Sterk"
+        }
+    }
+}
+
 /// Keyboard settings, stored in the app's or keyboard's OWN UserDefaults (never the
 /// App Group's shared defaults, which other apps signed with the same group may use).
 /// App and keyboard exchange them through one file of our own: see `SettingsFile`.
@@ -22,6 +35,7 @@ public final class KeyboardSettings {
         public static let numberRow = "numberRow"
         public static let haptics = "haptics"
         public static let sounds = "sounds"
+        public static let hapticStrength = "hapticStrength"
         public static let languages = "languages"
         public static let currentLanguage = "currentLanguage"
         public static let resetLexiconToken = "resetLexiconToken"
@@ -36,7 +50,7 @@ public final class KeyboardSettings {
 
         /// Everything that is synced between app and keyboard.
         public static let synced = [autocorrect, suggestions, barMode, grammar, grammarAutoApply, autoCapitalize,
-                                    doubleSpacePeriod, numberRow, haptics, sounds, languages, currentLanguage,
+                                    doubleSpacePeriod, numberRow, haptics, hapticStrength, sounds, languages, currentLanguage,
                                     resetLexiconToken]
     }
 
@@ -177,6 +191,7 @@ public final class KeyboardSettings {
             Key.numberRow: false,
             Key.haptics: true,
             Key.sounds: false,
+            Key.hapticStrength: HapticStrength.medium.rawValue,
             Key.languages: "nl,en",
             Key.currentLanguage: "nl",
             Key.resetLexiconToken: 0
@@ -218,6 +233,10 @@ public final class KeyboardSettings {
     public var haptics: Bool {
         get { defaults.bool(forKey: Key.haptics) }
         set { store(newValue, Key.haptics) }
+    }
+    public var hapticStrength: HapticStrength {
+        get { HapticStrength(rawValue: defaults.string(forKey: Key.hapticStrength) ?? "") ?? .medium }
+        set { store(newValue.rawValue, Key.hapticStrength) }
     }
     public var sounds: Bool {
         get { defaults.bool(forKey: Key.sounds) }

@@ -211,6 +211,7 @@ final class KeyboardViewController: UIInputViewController {
 
         feedback.hasFullAccess = fullAccess
         feedback.hapticsEnabled = settings.haptics
+        feedback.strength = settings.hapticStrength
         feedback.soundsEnabled = settings.sounds
 
         let token = settings.resetLexiconToken
@@ -580,6 +581,7 @@ final class KeyboardViewController: UIInputViewController {
             emojiPanel.isHidden = true
             syncWithApp()
             settingsPanel.reload(theme: theme, status: syncStatus)
+            feedback.prepare()
             view.bringSubviewToFront(settingsPanel)
         }
         keysView.isHidden = show || showingEmoji
@@ -715,8 +717,12 @@ extension KeyboardViewController: SettingsPanelDelegate {
     func settingsPanelDidChange(_ panel: SettingsPanelView) {
         pushSettingsToApp()
         language = settings.currentLanguage
+        let hapticsChanged = feedback.hapticsEnabled != settings.haptics || feedback.strength != settings.hapticStrength
         feedback.hapticsEnabled = settings.haptics
+        feedback.strength = settings.hapticStrength
         feedback.soundsEnabled = settings.sounds
+        // Let the user feel the new setting straight away.
+        if hapticsChanged { feedback.sample() }
         stripHeightConstraint?.constant = stripIsVisible ? SuggestionStripView.compactHeight : 0
         rebuild()
         refresh()
@@ -757,4 +763,5 @@ extension KeyboardViewController {
     var testSyncStatus: KeyboardSyncStatus { syncStatus }
     var testSpaceTitle: String { keysView.testDisplay.spaceTitle }
     var testKeysView: KeysView { keysView }
+    var testFeedback: Feedback { feedback }
 }

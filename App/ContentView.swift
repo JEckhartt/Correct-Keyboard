@@ -21,6 +21,7 @@ struct ContentView: View {
     @AppStorage(Key.numberRow, store: store) private var numberRow = false
     @AppStorage(Key.haptics, store: store) private var haptics = true
     @AppStorage(Key.sounds, store: store) private var sounds = false
+    @AppStorage(Key.hapticStrength, store: store) private var hapticStrength = HapticStrength.medium.rawValue
     @AppStorage(Key.languages, store: store) private var languagesRaw = "nl,en"
     @AppStorage(Key.resetLexiconToken, store: store) private var resetToken = 0
 
@@ -62,7 +63,7 @@ struct ContentView: View {
 
     private var fingerprint: String {
         "\(autocorrect)\(suggestions)\(barMode)\(grammar)\(grammarAutoApply)\(autoCapitalize)"
-            + "\(doubleSpacePeriod)\(numberRow)\(haptics)\(sounds)\(languagesRaw)\(resetToken)"
+            + "\(doubleSpacePeriod)\(numberRow)\(haptics)\(hapticStrength)\(sounds)\(languagesRaw)\(resetToken)"
     }
 
     // MARK: Sections
@@ -177,9 +178,18 @@ struct ContentView: View {
     }
 
     private var feedbackSection: some View {
-        Section("Feedback") {
+        Section {
             Toggle("Haptiek", isOn: $haptics)
+            Picker("Sterkte", selection: $hapticStrength) {
+                ForEach(HapticStrength.allCases, id: \.self) { Text($0.displayName).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!haptics)
             Toggle("Klikgeluid", isOn: $sounds)
+        } header: {
+            Text("Feedback")
+        } footer: {
+            Text("Haptiek werkt alleen met ‘Volledige toegang’ en als ‘Systeemhaptiek’ aanstaat (Instellingen › Geluiden en haptiek). Het klikgeluid volgt ‘Toetsenbordklikken’ daar.")
         }
     }
 

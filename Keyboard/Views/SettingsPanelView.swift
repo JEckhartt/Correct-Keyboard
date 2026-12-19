@@ -102,7 +102,14 @@ final class SettingsPanelView: UIView {
 
         section("Feedback")
         toggle("Haptiek", settings.haptics) { [unowned self] in settings.haptics = $0 }
+        segmented("Sterkte", HapticStrength.allCases.map(\.displayName),
+                  selected: HapticStrength.allCases.firstIndex(of: settings.hapticStrength) ?? 1) { [unowned self] index in
+            settings.hapticStrength = HapticStrength.allCases[index]
+        }
         toggle("Klikgeluid", settings.sounds) { [unowned self] in settings.sounds = $0 }
+        note(status.fullAccess
+             ? "Voel je niets? Zet ‘Systeemhaptiek’ aan in Instellingen › Geluiden en haptiek. Het klikgeluid volgt ‘Toetsenbordklikken’ daar."
+             : "Haptiek kan alleen met volledige toegang: iOS blokkeert trillen voor toetsenborden zonder. Het klikgeluid werkt wel (als ‘Toetsenbordklikken’ aanstaat in Instellingen › Geluiden en haptiek).")
 
         section("Verbinding met de app")
         let statusLabel = UILabel()
@@ -204,17 +211,41 @@ final class SettingsPanelView: UIView {
     }
 
     private func barModeRow() {
-        let control = UISegmentedControl(items: ["Smal", "Geen"])
-        control.accessibilityLabel = "Voorstellenbalk"
-        control.selectedSegmentIndex = settings.barMode == .compact ? 0 : 1
+        segmented("Voorstellenbalk", ["Smal", "Geen"], selected: settings.barMode == .compact ? 0 : 1) { [unowned self] index in
+            settings.barMode = index == 0 ? .compact : .hidden
+        }
+    }
+
+    private func segmented(_ title: String, _ items: [String], selected: Int, onChange: @escaping (Int) -> Void) {
+        let control = UISegmentedControl(items: items)
+        control.accessibilityLabel = title
+        control.selectedSegmentIndex = selected
         control.selectedSegmentTintColor = theme.accent
         control.setTitleTextAttributes([.foregroundColor: theme.onAccent], for: .selected)
         control.setTitleTextAttributes([.foregroundColor: theme.label], for: .normal)
         control.addAction(UIAction { [weak self, weak control] _ in
             guard let self, let control else { return }
-            self.settings.barMode = control.selectedSegmentIndex == 0 ? .compact : .hidden
+            onChange(control.selectedSegmentIndex)
             self.delegate?.settingsPanelDidChange(self)
         }, for: .valueChanged)
-        row("Voorstellenbalk", control: control)
+        row(title, control: control)
+    }
+
+    private func note(_ text: String) {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.text = text
+        label.font = Theme.roundedFont(size: 13, weight: .regular)
+        label.textColor = theme.secondaryLabel
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let wrapper = UIView()
+        wrapper.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -4),
+            label.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -4)
+        ])
+        stack.addArrangedSubview(wrapper)
     }
 }

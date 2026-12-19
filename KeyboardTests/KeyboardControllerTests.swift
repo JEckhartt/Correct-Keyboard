@@ -256,7 +256,7 @@ final class KeyboardControllerTests: XCTestCase {
             XCTAssertNotEqual(read(KeyboardSettings(defaults: defaults)), before, "Switch '\(label)' was not saved")
         }
 
-        let bar = try XCTUnwrap(views(UISegmentedControl.self, in: vc.testSettingsPanel).first)
+        let bar = try XCTUnwrap(views(UISegmentedControl.self, in: vc.testSettingsPanel).first { $0.accessibilityLabel == "Voorstellenbalk" })
         bar.selectedSegmentIndex = 1
         bar.sendActions(for: .valueChanged)
         XCTAssertEqual(vc.testSettings.barMode, .hidden)
@@ -294,6 +294,80 @@ final class KeyboardControllerTests: XCTestCase {
         vc.keysView(vc.testKeysView, didTrigger: .emoji)
         vc.emojiPanelDidTapSettings(EmojiPanelView())
         XCTAssertTrue(vc.testShowingSettings)
+    }
+
+    // MARK: Haptics and click sound
+
+    private func recordFeedback(_ vc: KeyboardViewController) -> (haptics: () -> [(Feedback.Tap, HapticStrength)], clicks: () -> Int) {
+        var haptics: [(Feedback.Tap, HapticStrength)] = []
+        var clicks = 0
+        vc.testFeedback.playHaptic = { haptics.append(($0, $1)) }
+        vc.testFeedback.playClick = { clicks += 1 }
+        return ({ haptics }, { clicks })
+    }
+
+    func testKeyPressTapsBackWithFullAccess() {
+        let vc = makeKeyboard(fullAccess: true)
+        let played = recordFeedback(vc)
+        vc.keysView(vc.testKeysView, keyDown: .character("a"))
+        vc.keysView(vc.testKeysView, keyDown: .backspace)
+        XCTAssertEqual(played.haptics().map { $0.0 }, [.key, .function])
+        XCTAssertEqual(played.haptics().map { $0.1 }, [.medium, .medium])
+    }
+
+    func testNoHapticsWithoutFullAccessButClicksStillWork() {
+        preset { $0.sounds = true }
+        let vc = makeKeyboard(fullAccess: false)
+        let played = recordFeedback(vc)
+        vc.keysView(vc.testKeysView, keyDown: .character("a"))
+        XCTAssertTrue(played.haptics().isEmpty)
+        XCTAssertEqual(played.clicks(), 1, "The click sound does not need Full Access")
+    }
+
+    func testHapticsOffSetting() {
+        preset { $0.haptics = false }
+        let vc = makeKeyboard(fullAccess: true)
+        let played = recordFeedback(vc)
+        vc.keysView(vc.testKeysView, keyDown: .character("a"))
+        XCTAssertTrue(played.haptics().isEmpty)
+        XCTAssertEqual(played.clicks(), 0)
+    }
+
+    func testStrengthFromThePanelIsFeltAtOnceAndUsedForKeys() throws {
+        let vc = makeKeyboard(fullAccess: true)
+        let played = recordFeedback(vc)
+        vc.keysViewOpenSettings(vc.testKeysView)
+        let strength = try XCTUnwrap(views(UISegmentedControl.self, in: vc.testSettingsPanel).first { $0.accessibilityLabel == "Sterkte" })
+        XCTAssertEqual(strength.selectedSegmentIndex, 1)
+        strength.selectedSegmentIndex = 2
+        strength.sendActions(for: .valueChanged)
+        XCTAssertEqual(vc.testSettings.hapticStrength, .strong)
+        XCTAssertEqual(played.haptics().last?.1, .strong, "Changing the strength should give a sample tap")
+
+        try tapDone(vc)
+        vc.keysView(vc.testKeysView, keyDown: .character("a"))
+        XCTAssertEqual(played.haptics().last?.1, .strong)
+    }
+
+    func testTurningHapticsOnGivesASampleTap() throws {
+        preset { $0.haptics = false }
+        let vc = makeKeyboard(fullAccess: true)
+        let played = recordFeedback(vc)
+        vc.keysViewOpenSettings(vc.testKeysView)
+        try flip("Haptiek", in: vc)
+        XCTAssertEqual(played.haptics().count, 1)
+    }
+
+    func testHapticStrengthFromTheApp() {
+        let vc = makeKeyboard(fullAccess: true)
+        let app = KeyboardSettings(defaults: UserDefaults(suiteName: "app-\(UUID().uuidString)")!)
+        app.sync(with: [appFile])
+        app.defaults.set(HapticStrength.light.rawValue, forKey: KeyboardSettings.Key.hapticStrength)
+        app.sync(with: [appFile])
+        vc.viewWillAppear(false)
+        let played = recordFeedback(vc)
+        vc.keysView(vc.testKeysView, keyDown: .space)
+        XCTAssertEqual(played.haptics().first?.1, .light)
     }
 
     // MARK: Sync with the app
