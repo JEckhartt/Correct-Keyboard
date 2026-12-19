@@ -105,20 +105,20 @@ final class SettingsPanelView: UIView {
         toggle("Klikgeluid", settings.sounds) { [unowned self] in settings.sounds = $0 }
 
         section("Verbinding met de app")
-        let status = UILabel()
-        status.numberOfLines = 0
-        status.font = Theme.roundedFont(size: 13, weight: .regular)
-        status.textColor = theme.secondaryLabel
-        status.text = Self.statusText(self.status)
-        status.accessibilityIdentifier = "syncStatus"
+        let statusLabel = UILabel()
+        statusLabel.numberOfLines = 0
+        statusLabel.font = Theme.roundedFont(size: 13, weight: .regular)
+        statusLabel.textColor = theme.secondaryLabel
+        statusLabel.text = Self.statusText(self.status)
+        statusLabel.accessibilityIdentifier = "syncStatus"
         let wrapper = UIView()
-        status.translatesAutoresizingMaskIntoConstraints = false
-        wrapper.addSubview(status)
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addSubview(statusLabel)
         NSLayoutConstraint.activate([
-            status.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 4),
-            status.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -4),
-            status.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 14),
-            status.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -8)
+            statusLabel.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 4),
+            statusLabel.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -4),
+            statusLabel.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 14),
+            statusLabel.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -8)
         ])
         stack.addArrangedSubview(wrapper)
     }
