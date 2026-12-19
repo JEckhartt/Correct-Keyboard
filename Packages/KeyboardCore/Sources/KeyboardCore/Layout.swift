@@ -108,9 +108,8 @@ public enum LayoutBuilder {
         keys.append(KeySpec(.page(page == .letters ? .numbers : .letters), width: 1.25))
         if showGlobe { keys.append(KeySpec(.globe, width: 1.25)) }
         keys.append(KeySpec(.emoji, width: 1.25))
-        let fixed = keys.reduce(0) { $0 + $1.width } + 1 + 2 // "." key and return key
+        let fixed = keys.reduce(0) { $0 + $1.width } + 2 // return key
         keys.append(KeySpec(.space, width: KeyboardLayout.unitsPerRow - fixed))
-        keys.append(KeySpec(.character("."), width: 1, alternates: alternates(for: ".", language)))
         keys.append(KeySpec(.returnKey, width: 2))
         return KeyboardRow(keys)
     }

@@ -231,6 +231,12 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(LayoutBuilder.build(language: .dutch, page: .letters, numberRow: true, showGlobe: false).rows.count, 5)
     }
 
+    func testBottomRowHasNoPeriodKey() {
+        let layout = LayoutBuilder.build(language: .dutch, page: .letters, numberRow: false, showGlobe: false)
+        XCTAssertFalse(layout.rows.last!.keys.contains { $0.action == .character(".") })
+        XCTAssertEqual(layout.rows.last!.keys.first { $0.action == .space }?.width, 5.5)
+    }
+
     func testLanguagesHaveTheirOwnLayout() {
         let fr = LayoutBuilder.build(language: .french, page: .letters, numberRow: false, showGlobe: false)
         XCTAssertEqual(fr.rows[0].keys.first?.action, .character("a"))

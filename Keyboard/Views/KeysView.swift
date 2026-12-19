@@ -151,9 +151,9 @@ final class KeysView: UIView {
 
     // MARK: - Layout
 
-    private let sidePadding: CGFloat = 3
-    private let gapX: CGFloat = 5
-    private let gapY: CGFloat = 9
+    private let sidePadding: CGFloat = 2
+    private let gapX: CGFloat = 3
+    private let gapY: CGFloat = 6
     private let topPadding: CGFloat = 3
     private let bottomPadding: CGFloat = 2
 
