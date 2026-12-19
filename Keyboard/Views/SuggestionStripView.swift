@@ -82,7 +82,7 @@ final class SuggestionStripView: UIView {
                 color = theme.secondaryLabel
             case .grammar:
                 title = "✓ \(suggestion.text)"
-                color = .white
+                color = UIColor(red: 0.16, green: 0.07, blue: 0.0, alpha: 1)
                 background = theme.grammar
                 weight = .semibold
             default:

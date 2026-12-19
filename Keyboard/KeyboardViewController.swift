@@ -286,7 +286,7 @@ final class KeyboardViewController: UIInputViewController {
         if !stripIsVisible, let fix = pendingGrammarFix {
             grammarPill.setTitle("✓ \(fix.replacement)", for: .normal)
             grammarPill.backgroundColor = theme.grammar
-            grammarPill.setTitleColor(.white, for: .normal)
+            grammarPill.setTitleColor(UIColor(red: 0.16, green: 0.07, blue: 0.0, alpha: 1), for: .normal)
             grammarPill.isHidden = showingEmoji
         } else {
             grammarPill.isHidden = true
