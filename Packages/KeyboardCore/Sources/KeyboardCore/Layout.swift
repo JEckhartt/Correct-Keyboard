@@ -51,6 +51,7 @@ public struct KeyboardRow: Hashable, Sendable {
 
 public struct KeyboardLayout: Hashable, Sendable {
     public var rows: [KeyboardRow]
+    public init(rows: [KeyboardRow]) { self.rows = rows }
     public static let unitsPerRow: Double = 10
     public var totalHeight: Double { rows.reduce(0) { $0 + $1.height } }
 }
