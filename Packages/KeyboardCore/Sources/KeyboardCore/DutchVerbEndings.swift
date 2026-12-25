@@ -210,6 +210,8 @@ struct DutchVerbEndings {
         guard !inside.contains(where: { DutchVerbEndings.auxiliaries.contains($0) || DutchVerbEndings.leaningVerbs.contains($0) || $0 == "te" || DutchVerbEndings.coordinators.contains($0) }) else { return nil }
         // "een vrouw die van spelletjes houdt": "die" itself is the subject.
         if ["die", "wie"].contains(tokens[opener].word), !inside.contains("ik"), !inside.contains(where: { DutchVerbEndings.pluralSubjects.contains($0) }) { return .singular }
+        // "iemand als ik | houdt": a comparison.
+        if inside == ["ik"], opener > start, tokens[opener].word == "als" { return nil }
         if inside.first == "ik" {
             return inside.dropFirst().contains(where: { ["hij", "jij", "men", "we", "wij"].contains($0) }) ? nil : .ik
         }
