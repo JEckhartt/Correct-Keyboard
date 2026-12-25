@@ -175,11 +175,6 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(proxy.text, "Hello  ")
     }
 
-    private func isGrammar(_ suggestion: Suggestion?) -> Bool {
-        if case .grammar? = suggestion?.kind { return true }
-        return false
-    }
-
     func testCertainVerbEndingsAreCorrectedWhileTyping() {
         preset { $0.languages = [.dutch] }
         for (typed, expected) in [
@@ -202,41 +197,28 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(proxy.text, "Ik vindt ", "The user insisted")
     }
 
-    func testGrammarSetting() {
-        preset {
-            $0.languages = [.dutch]
-            $0.grammar = false
-        }
-        let off = makeKeyboard()
-        type("ik wordt ", in: off)
-        XCTAssertEqual(proxy.text, "Ik wordt ")
-        XCTAssertFalse(isGrammar(off.testSlots[1]))
-    }
-
-    /// With autocorrection off nothing changes by itself, but the check still speaks up.
-    func testGrammarOnlySuggestsWithoutAutocorrection() {
+    func testVerbEndingsFollowTheAutocorrectSwitch() {
         preset {
             $0.languages = [.dutch]
             $0.autocorrect = false
         }
-        let vc = makeKeyboard()
-        type("ik wordt ", in: vc)
+        type("ik wordt ", in: makeKeyboard())
         XCTAssertEqual(proxy.text, "Ik wordt ")
-        XCTAssertTrue(isGrammar(vc.testSlots[1]))
     }
 
-    /// "Tom" at the start of a sentence could be any word with a capital, so that one is less certain.
-    func testLessCertainGrammarSetting() {
+    func testDoubtfulVerbEndingsAreLeftAlone() {
         preset { $0.languages = [.dutch] }
-        let careful = makeKeyboard()
-        type("tom vind schaken ", in: careful)
+        let vc = makeKeyboard()
+        type("tom vind schaken ", in: vc)
         XCTAssertEqual(proxy.text, "Tom vind schaken ")
-        XCTAssertTrue(isGrammar(careful.testSlots[1]))
+    }
 
-        proxy.text = ""
-        preset { $0.grammarAutoApply = true }
-        type("tom vind schaken ", in: makeKeyboard())
-        XCTAssertEqual(proxy.text, "Tom vindt schaken ")
+    func testGrammarSwitchesAreGone() {
+        let vc = makeKeyboard()
+        vc.keysViewOpenSettings(vc.testKeysView)
+        let labels = views(UISwitch.self, in: vc.testSettingsPanel).compactMap(\.accessibilityLabel)
+        XCTAssertFalse(labels.isEmpty)
+        XCTAssertFalse(labels.contains { $0.lowercased().contains("gramm") }, "\(labels)")
     }
 
     // MARK: Language
@@ -276,17 +258,6 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(vc.testTypingLanguage, .french)
         XCTAssertEqual(vc.testLanguage, .dutch)
         XCTAssertEqual(vc.testLayout.rows[0].keys.first?.action, .character("q"))
-    }
-
-    func testUncertainGrammarFixIsNeverAppliedUnasked() {
-        preset {
-            $0.languages = [.dutch]
-            $0.grammarAutoApply = true
-        }
-        let vc = makeKeyboard()
-        type("hij is groter als ", in: vc)
-        XCTAssertEqual(proxy.text, "Hij is groter als ")
-        XCTAssertTrue(isGrammar(vc.testSlots[1]), "It should still be suggested")
     }
 
     // MARK: Editing in existing text
@@ -425,8 +396,6 @@ final class KeyboardControllerTests: XCTestCase {
         let checks: [(String, (KeyboardSettings) -> Bool)] = [
             ("Autocorrectie", { $0.autocorrect }),
             ("Voorstellen", { $0.suggestions }),
-            ("Grammaticacontrole", { $0.grammar }),
-            ("Ook minder zekere grammatica", { $0.grammarAutoApply }),
             ("Taal zelf herkennen", { $0.autoLanguage }),
             ("Automatische hoofdletters", { $0.autoCapitalize }),
             ("Dubbele spatie = punt", { $0.doubleSpacePeriod }),

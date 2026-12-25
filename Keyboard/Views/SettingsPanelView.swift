@@ -79,8 +79,6 @@ final class SettingsPanelView: UIView {
         section("Typen")
         toggle("Autocorrectie", settings.autocorrect) { [unowned self] in settings.autocorrect = $0 }
         toggle("Voorstellen", settings.suggestions) { [unowned self] in settings.suggestions = $0 }
-        toggle("Grammaticacontrole", settings.grammar) { [unowned self] in settings.grammar = $0 }
-        toggle("Ook minder zekere grammatica", settings.grammarAutoApply) { [unowned self] in settings.grammarAutoApply = $0 }
         toggle("Automatische hoofdletters", settings.autoCapitalize) { [unowned self] in settings.autoCapitalize = $0 }
         toggle("Dubbele spatie = punt", settings.doubleSpacePeriod) { [unowned self] in settings.doubleSpacePeriod = $0 }
 

@@ -14,7 +14,6 @@ final class KeyboardViewController: UIInputViewController {
     private let spell = TextCheckerSpellProvider()
     private lazy var lexicon = UserLexicon(storageURL: lexiconURLOverride ?? KeyboardViewController.lexiconURL)
     private lazy var engine = SuggestionEngine(spell: spell, lexicon: lexicon)
-    private let grammar = GrammarChecker()
     private let feedback = Feedback()
 
     // MARK: Views
@@ -25,7 +24,6 @@ final class KeyboardViewController: UIInputViewController {
     private var showingSettings = false
     private var syncStatus = KeyboardSyncStatus()
     private var lastSync: CFTimeInterval = 0
-    private let grammarPill = UIButton(type: .custom)
     private var heightConstraint: NSLayoutConstraint?
     private var stripHeightConstraint: NSLayoutConstraint?
 
@@ -44,11 +42,9 @@ final class KeyboardViewController: UIInputViewController {
     private var showingEmoji = false
 
     /// Lets one backspace undo the last autocorrection.
-    private var lastAutocorrection: (original: String, replacement: String, separator: String, isGrammar: Bool)?
-    /// Grammar fixes the user undid: leave those words alone from then on.
-    private var keptGrammar: Set<String> = []
-    private var pendingGrammarFix: GrammarFix?
-    private var pendingFixSeparator = " "
+    private var lastAutocorrection: (original: String, replacement: String, separator: String, isVerbEnding: Bool)?
+    /// Verb endings the user put back: leave those words alone from then on.
+    private var keptVerbs: Set<String> = []
     /// A space we added after a tapped suggestion; punctuation typed next replaces it.
     private var spaceWasAutoInserted = false
     /// After undoing a correction, the restored word must not be corrected again.
@@ -107,17 +103,6 @@ final class KeyboardViewController: UIInputViewController {
             sub.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(sub)
         }
-        grammarPill.isHidden = true
-        grammarPill.layer.cornerRadius = 14
-        grammarPill.layer.cornerCurve = .continuous
-        grammarPill.layer.shadowOpacity = 0.25
-        grammarPill.layer.shadowRadius = 5
-        grammarPill.layer.shadowOffset = CGSize(width: 0, height: 2)
-        grammarPill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-        grammarPill.titleLabel?.font = Theme.roundedFont(size: 15, weight: .semibold)
-        grammarPill.addTarget(self, action: #selector(grammarPillTapped), for: .touchUpInside)
-        grammarPill.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(grammarPill)
 
         let stripHeight = strip.heightAnchor.constraint(equalToConstant: SuggestionStripView.compactHeight)
         stripHeightConstraint = stripHeight
@@ -140,11 +125,7 @@ final class KeyboardViewController: UIInputViewController {
             settingsPanel.topAnchor.constraint(equalTo: view.topAnchor),
             settingsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             settingsPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            settingsPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            grammarPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            grammarPill.topAnchor.constraint(equalTo: keysView.topAnchor, constant: 2),
-            grammarPill.heightAnchor.constraint(equalToConstant: 28)
+            settingsPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
         let height = view.heightAnchor.constraint(equalToConstant: 250)
@@ -285,7 +266,6 @@ final class KeyboardViewController: UIInputViewController {
         settings.suggestions && proxy.autocorrectionType != .no && !isNumericField
     }
 
-    private var grammarActive: Bool { settings.grammar && fieldAllowsCorrection }
 
     // MARK: - Words and language
 
@@ -405,20 +385,8 @@ final class KeyboardViewController: UIInputViewController {
             }
             result = suggestionCache
         }
-        if let fix = pendingGrammarFix {
-            result.slots[1] = Suggestion(text: fix.replacement, kind: .grammar(fix), isPrimary: true)
-        }
         currentResult = result
-        strip.update(slots: suggestionsActive || pendingGrammarFix != nil ? result.slots : [nil, nil, nil])
-
-        if !stripIsVisible, let fix = pendingGrammarFix {
-            grammarPill.setTitle("✓ \(fix.replacement)", for: .normal)
-            grammarPill.backgroundColor = theme.grammar
-            grammarPill.setTitleColor(UIColor(red: 0.16, green: 0.07, blue: 0.0, alpha: 1), for: .normal)
-            grammarPill.isHidden = showingEmoji || showingSettings
-        } else {
-            grammarPill.isHidden = true
-        }
+        strip.update(slots: suggestionsActive ? result.slots : [nil, nil, nil])
     }
 
     private var cursorContext: TextContext {
@@ -459,7 +427,6 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Typing
 
     private func insertCharacter(_ key: String) {
-        clearPendingGrammar()
         let isLetterPage = page == .letters
         let text = shift != .off && isLetterPage ? key.uppercased() : key
         let isPunctuation = key.count == 1 && ".,!?;:".contains(key)
@@ -496,7 +463,7 @@ final class KeyboardViewController: UIInputViewController {
         return "\u{202F}" + mark
     }
 
-    /// Ends the current word with `separator`, autocorrecting and grammar-checking it.
+    /// Ends the current word with `separator`, autocorrecting it.
     private func finishWord(separator: String) {
         let context = cursorContext
         // Splitting an existing word, or replacing a selection: there is no finished word to judge.
@@ -523,7 +490,7 @@ final class KeyboardViewController: UIInputViewController {
 
         guard !finalWord.isEmpty else { return }
         learn(finalWord, after: context.previousWord)
-        checkGrammar(context.textBeforeWord + finalWord, separator: separator)
+        correctVerbEnding(context.textBeforeWord + finalWord, separator: separator)
     }
 
     private func replaceCurrentWord(_ word: String, with replacement: String) {
@@ -541,23 +508,11 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private func checkGrammar(_ text: String, separator: String) {
-        guard grammarActive, let fix = grammar.check(text, separator: separator, language: typingLanguage),
-              !keptGrammar.contains(fix.original.lowercased()) else { return }
-        if (fix.autoApply && settings.autocorrect) || (settings.grammarAutoApply && !fix.onlySuggest) {
-            apply(fix, separator: separator)
-        } else {
-            pendingGrammarFix = fix
-            pendingFixSeparator = separator
-        }
-    }
-
-    private func apply(_ fix: GrammarFix, separator: String) {
-        let before = proxy.documentContextBeforeInput ?? ""
-        guard before.hasSuffix(fix.original + separator) else {
-            clearPendingGrammar()
-            return
-        }
+    /// d, t or dt depends on the rest of the sentence, so it is settled after the word itself.
+    private func correctVerbEnding(_ text: String, separator: String) {
+        guard autocorrectActive, typingLanguage == .dutch, let fix = DutchVerbEndings.fix(text, separator: separator),
+              !keptVerbs.contains(fix.original.lowercased()),
+              proxy.documentContextBeforeInput?.hasSuffix(fix.original + separator) == true else { return }
         for _ in 0..<(fix.original.count + separator.count) { proxy.deleteBackward() }
         proxy.insertText(fix.replacement + separator)
         // One backspace undoes this too, back to what was typed: "gebeurdt" may have become "gebeurt" on the way.
@@ -566,16 +521,9 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             lastAutocorrection = (fix.original, fix.replacement, separator, true)
         }
-        clearPendingGrammar()
-    }
-
-    private func clearPendingGrammar() {
-        pendingGrammarFix = nil
-        grammarPill.isHidden = true
     }
 
     private func handleSpace() {
-        clearPendingGrammar()
         let now = CACurrentMediaTime()
         let before = proxy.documentContextBeforeInput ?? ""
         if settings.doubleSpacePeriod, now - lastSpaceTap < 0.45, before.hasSuffix(" "),
@@ -597,23 +545,20 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleReturn() {
-        clearPendingGrammar()
         finishWord(separator: "\n")
         lastAutocorrection = nil
-        clearPendingGrammar()
         spaceWasAutoInserted = false
         refresh()
     }
 
     private func handleBackspace() {
-        clearPendingGrammar()
         if let last = lastAutocorrection, !hasSelection,
            let before = proxy.documentContextBeforeInput,
            before.hasSuffix(last.replacement + last.separator) {
             // Undo the correction: the user meant what they typed.
             for _ in 0..<(last.replacement.count + last.separator.count) { proxy.deleteBackward() }
             proxy.insertText(last.original)
-            if last.isGrammar { keptGrammar.insert(last.original.lowercased()) } else { lexicon.learn(last.original) }
+            if last.isVerbEnding { keptVerbs.insert(last.original.lowercased()) } else { lexicon.learn(last.original) }
             suppressAutocorrectOnce = true
             lastAutocorrection = nil
         } else {
@@ -657,16 +602,8 @@ final class KeyboardViewController: UIInputViewController {
         strip.isHidden = show || showingSettings || !stripIsVisible
         if show {
             emojiPanel.prepareForDisplay()
-            grammarPill.isHidden = true
         }
         updateHeight()
-    }
-
-    @objc private func grammarPillTapped() {
-        guard let fix = pendingGrammarFix else { return }
-        feedback.tick()
-        apply(fix, separator: pendingFixSeparator)
-        refresh()
     }
 
     private func setLanguage(_ newLanguage: KeyboardLanguage) {
@@ -692,7 +629,6 @@ final class KeyboardViewController: UIInputViewController {
         }
         keysView.isHidden = show || showingEmoji
         strip.isHidden = show || showingEmoji || !stripIsVisible
-        grammarPill.isHidden = true
     }
 }
 
@@ -759,8 +695,6 @@ extension KeyboardViewController: SuggestionStripDelegate {
         let context = cursorContext
 
         switch suggestion.kind {
-        case .grammar(let fix):
-            apply(fix, separator: pendingFixSeparator)
         case .emoji:
             proxy.insertText(context.currentWord.isEmpty ? suggestion.text : " " + suggestion.text)
             lastAutocorrection = nil
@@ -776,7 +710,7 @@ extension KeyboardViewController: SuggestionStripDelegate {
             addSpaceAfterSuggestion()
             learn(suggestion.text, after: context.previousWord)
             lastAutocorrection = nil
-            checkGrammar(context.textBeforeWord + suggestion.text, separator: " ")
+            correctVerbEnding(context.textBeforeWord + suggestion.text, separator: " ")
         case .prediction:
             if let last = proxy.documentContextBeforeInput?.last, !last.isWhitespace {
                 proxy.insertText(" ")

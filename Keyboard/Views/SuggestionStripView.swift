@@ -89,11 +89,6 @@ final class SuggestionStripView: UIView {
             case .literal where !suggestion.isPrimary:
                 title = "“\(suggestion.text)”"
                 color = theme.secondaryLabel
-            case .grammar:
-                title = "✓ \(suggestion.text)"
-                color = UIColor(red: 0.16, green: 0.07, blue: 0.0, alpha: 1)
-                background = theme.grammar
-                weight = .semibold
             default:
                 if suggestion.isPrimary {
                     color = suggestion.kind == .autocorrection ? theme.onAccent : theme.label

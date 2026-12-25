@@ -154,81 +154,33 @@ final class SuggestionEngineTests: XCTestCase {
     }
 }
 
-final class GrammarTests: XCTestCase {
-    let g = GrammarChecker()
-
-    /// The text after applying whatever the checker finds at the end of it.
+final class DutchVerbTimingTests: XCTestCase {
+    /// The text after applying whatever is certain at the end of it.
     private func fixed(_ text: String, separator: String = " ") -> String? {
-        g.check(text, separator: separator, language: .dutch).map { text.dropLast($0.original.count) + $0.replacement }
+        DutchVerbEndings.fix(text, separator: separator).map { text.dropLast($0.original.count) + $0.replacement }
     }
 
-    func testDutchIkWordt() {
+    func testAtOnceWhenTheSubjectSettlesIt() {
         XCTAssertEqual(fixed("Ik wordt"), "Ik word")
-        XCTAssertNil(fixed("ik word"))
-    }
-
-    func testDutchHijWord() {
-        XCTAssertEqual(fixed("jij word"), "jij wordt")
         XCTAssertEqual(fixed("hij word"), "hij wordt")
-        XCTAssertEqual(fixed("Ik denk dat zij word gebeld"), "Ik denk dat zij wordt gebeld")
-        XCTAssertNil(fixed("als ik ze vind dan"))                           // "ik" governs it
-        XCTAssertEqual(fixed("dat word ziek"), "dat wordt ziek")
-        XCTAssertNil(fixed("Dat vind ik"))                                  // fronted object: correct
-        XCTAssertNil(fixed("dat vind"))                                     // wait for the next word
+        XCTAssertEqual(fixed("Wordt jij"), "Word jij")
+        XCTAssertNil(fixed("ik word"))
         XCTAssertNil(fixed("hij wordt"))
     }
 
-    func testDutchInversion() {
-        XCTAssertEqual(fixed("Wordt jij"), "Word jij")
-        XCTAssertNil(fixed("Wordt je"))                                     // "Wordt je auto..." is correct
-        XCTAssertEqual(fixed("Wat vindt je ervan"), "Wat vind je ervan")
+    func testWaitsForTheNextWordWhenThatDecides() {
+        XCTAssertNil(fixed("dat vind"))
+        XCTAssertNil(fixed("Dat vind ik"))
+        XCTAssertEqual(fixed("dat word ziek"), "dat wordt ziek")
+        XCTAssertNil(fixed("Wordt je"))
         XCTAssertNil(fixed("Wat vindt je moeder"))
-        XCTAssertNil(fixed("Wat weerhoudt je ervan"))
+        XCTAssertEqual(fixed("Wat vindt je ervan"), "Wat vind je ervan")
     }
 
-    func testDutchParticiple() {
-        XCTAssertEqual(fixed("het is gebeurt"), "het is gebeurd")
-        XCTAssertNil(fixed("Zijn moeder vertelt"))                          // his mother, not "are told"
-    }
-
-    func testDutchComparative() {
-        XCTAssertEqual(fixed("hij is groter als"), "hij is groter dan")
-    }
-
-    func testDutchHun() {
-        XCTAssertEqual(g.check("Hun hebben", language: .dutch)?.replacement, "Zij hebben")
-        XCTAssertNil(g.check("met hun hebben", language: .dutch))
-    }
-
-    func testEnglishArticles() {
-        XCTAssertEqual(g.check("I ate a apple", language: .english)?.replacement, "an apple")
-        XCTAssertEqual(g.check("an car", language: .english)?.replacement, "a car")
-        XCTAssertNil(g.check("a university", language: .english))
-        XCTAssertNil(g.check("an hour", language: .english))
-    }
-
-    func testEnglishCouldOf() {
-        XCTAssertEqual(g.check("you could of", language: .english)?.replacement, "could have")
-    }
-
-    func testRepeatedWord() {
-        XCTAssertEqual(g.check("ik ga naar de de", language: .dutch)?.replacement, "de")
-        XCTAssertNil(g.check("ik weet dat dat", language: .dutch))
-    }
-
-    func testClauseBoundaryBlocksRules() {
-        XCTAssertNil(g.check("de, de", language: .dutch))
-    }
-
-    func testGerman() {
-        XCTAssertEqual(g.check("ihr seit", language: .german)?.replacement, "seid")
-        XCTAssertEqual(g.check("größer wie", language: .german)?.replacement, "als")
-    }
-
-    func testFrenchElision() {
-        XCTAssertEqual(g.check("je ai", language: .french)?.replacement, "j'ai")
-        XCTAssertEqual(g.check("si il", language: .french)?.replacement, "s'il")
-        XCTAssertNil(g.check("si elle", language: .french))
+    func testOnlyLooksAtTheCurrentSentence() {
+        XCTAssertNil(fixed("Dat is waar. Zij vertelt"))
+        XCTAssertNil(fixed("Zijn moeder vertelt"))          // his mother, not "are told"
+        XCTAssertEqual(fixed("Ik ben er. Hij word"), "Ik ben er. Hij wordt")
     }
 }
 

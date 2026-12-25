@@ -1,54 +1,6 @@
 import XCTest
 @testable import KeyboardCore
 
-/// Correct sentences the grammar checker must leave alone, typed word by word like a user would.
-final class GrammarFalseAlarmTests: XCTestCase {
-    private func alarms(_ sentence: String, _ language: KeyboardLanguage) -> [String] {
-        let words = sentence.split(separator: " ")
-        return words.indices.compactMap { i in
-            GrammarChecker().check(words[...i].joined(separator: " "), language: language).map { "\($0.original) → \($0.replacement)" }
-        }
-    }
-
-    func testCorrectDutchIsLeftAlone() {
-        for sentence in [
-            "Bedankt voor je antwoord", "Kun jij antwoord geven", "Het land is groot", "Dat antwoord is goed",
-            "Ben je bereid om te komen", "Bent u bereid te helpen", "Die strijd is voorbij", "Het beleid is nieuw",
-            "Je kleed is mooi", "Wat vind je land van herkomst", "Je raad was goed",
-            "Als ik je vind dan bel ik", "Wat ik je bied is veel", "Als ik ze vind dan bel ik", "Omdat ik het zo vind",
-            "Van je houd ik het meest", "Dat vind ik leuk", "Hij heeft je verleid", "Heb je beantwoord wat hij vroeg",
-            "Als je je bed opmaakt", "Als u u aanmeldt", "Als het het doet", "Omdat ze ze kent", "Dat zijn zijn ouders", "Haar haar is lang",
-            "Later als ik groot ben", "Het is beter als je komt", "Liever als het droog is", "Het is goedkoper als je samen reist"
-        ] {
-            XCTAssertEqual(alarms(sentence, .dutch), [], sentence)
-        }
-    }
-
-    func testCorrectEnglishGermanAndFrenchAreLeftAlone() {
-        for (sentence, language) in [
-            ("He saw an unidentified object", KeyboardLanguage.english), ("I got an SMS", .english), ("It is an unimportant detail", .english),
-            ("Plan a is better", .english), ("What it is is great", .english), ("It is a ubiquitous thing", .english), ("It is a university", .english),
-            ("Weil sie sie kennt", .german), ("Ob ihr ihr helft", .german),
-            ("Le onze mai", .french), ("Le oui gagne", .french)
-        ] {
-            XCTAssertEqual(alarms(sentence, language), [], sentence)
-        }
-    }
-
-    func testRealMistakesAreStillFound() {
-        XCTAssertEqual(alarms("hij is groter als", .dutch), ["als → dan"])
-        XCTAssertEqual(alarms("dat is beter als mij", .dutch), ["als mij → dan mij"])
-        XCTAssertEqual(alarms("de de", .dutch), ["de de → de"])
-        XCTAssertEqual(alarms("she ate a apple", .english), ["a apple → an apple"])
-    }
-
-    /// "Groter als" can still turn out right ("groter als je het opblaast"), so never rewrite it unasked.
-    func testUncertainFixesAreOnlySuggested() {
-        XCTAssertEqual(GrammarChecker().check("hij is groter als", language: .dutch)?.onlySuggest, true)
-        XCTAssertEqual(GrammarChecker().check("ik wordt", language: .dutch)?.autoApply, true)
-    }
-}
-
 final class LearningTests: XCTestCase {
     private func engine(_ lexicon: UserLexicon = UserLexicon()) -> SuggestionEngine {
         SuggestionEngine(spell: MockSpell([.dutch: ["hallo", "hoe", "of"], .english: ["hello"]]), lexicon: lexicon)
@@ -138,5 +90,18 @@ final class ConnectionTests: XCTestCase {
         settings.noteChanges()
         XCTAssertNotNil(settings.stamps[KeyboardSettings.Key.numberRow])
         XCTAssertNil(settings.stamps[KeyboardSettings.Key.haptics])
+    }
+
+    /// The two grammar switches are gone. What an older version left behind must not be passed on,
+    /// or keep the app and the keyboard rewriting the shared file.
+    func testRemovedSettingsAreForgotten() {
+        let file = SettingsFile(container: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        file.save([KeyboardSettings.Key.stamps: ["grammar": 5.0, KeyboardSettings.Key.numberRow: 6.0], "grammar": false, KeyboardSettings.Key.numberRow: true])
+        let settings = KeyboardSettings(defaults: UserDefaults(suiteName: "old-\(UUID().uuidString)")!)
+        settings.defaults.set(["grammar": 9.0], forKey: KeyboardSettings.Key.stamps)
+        settings.sync(with: file)
+        XCTAssertTrue(settings.numberRow)
+        XCTAssertEqual(Array(settings.stamps.keys), [KeyboardSettings.Key.numberRow])
+        XCTAssertNil(file.load()?["grammar"])
     }
 }

@@ -3,7 +3,7 @@ import Foundation
 public enum SuggestionBarMode: String, CaseIterable, Codable, Sendable {
     /// A slim 30 pt strip above the keys.
     case compact
-    /// No strip at all: the correction shows on the space bar, grammar tips float over the keys.
+    /// No strip at all: the correction shows on the space bar.
     case hidden
 }
 
@@ -28,8 +28,6 @@ public final class KeyboardSettings {
         public static let autocorrect = "autocorrect"
         public static let suggestions = "suggestions"
         public static let barMode = "barMode"
-        public static let grammar = "grammar"
-        public static let grammarAutoApply = "grammarAutoApply"
         public static let autoCapitalize = "autoCapitalize"
         public static let doubleSpacePeriod = "doubleSpacePeriod"
         public static let numberRow = "numberRow"
@@ -50,7 +48,7 @@ public final class KeyboardSettings {
         static let baseline = "syncBaseline"
 
         /// Everything that is synced between app and keyboard.
-        public static let synced = [autocorrect, suggestions, barMode, grammar, grammarAutoApply, autoCapitalize,
+        public static let synced = [autocorrect, suggestions, barMode, autoCapitalize,
                                     doubleSpacePeriod, numberRow, haptics, hapticStrength, sounds, languages, autoLanguage, currentLanguage,
                                     resetLexiconToken]
     }
@@ -60,7 +58,8 @@ public final class KeyboardSettings {
     /// Per setting: when it last changed. Lets app and keyboard each change different
     /// settings without one side's older copy overwriting the other's.
     public var stamps: [String: Double] {
-        (defaults.dictionary(forKey: Key.stamps) as? [String: Double]) ?? [:]
+        // Settings that no longer exist would otherwise be passed on forever.
+        ((defaults.dictionary(forKey: Key.stamps) as? [String: Double]) ?? [:]).filter { Key.synced.contains($0.key) }
     }
 
     /// Stamps settings that changed behind our back (the app's @AppStorage writes straight
@@ -187,8 +186,6 @@ public final class KeyboardSettings {
         Key.autocorrect: true,
         Key.suggestions: true,
         Key.barMode: SuggestionBarMode.compact.rawValue,
-        Key.grammar: true,
-        Key.grammarAutoApply: false,
         Key.autoCapitalize: true,
         Key.doubleSpacePeriod: true,
         Key.numberRow: false,
@@ -219,14 +216,6 @@ public final class KeyboardSettings {
     public var barMode: SuggestionBarMode {
         get { SuggestionBarMode(rawValue: defaults.string(forKey: Key.barMode) ?? "") ?? .compact }
         set { store(newValue.rawValue, Key.barMode) }
-    }
-    public var grammar: Bool {
-        get { defaults.bool(forKey: Key.grammar) }
-        set { store(newValue, Key.grammar) }
-    }
-    public var grammarAutoApply: Bool {
-        get { defaults.bool(forKey: Key.grammarAutoApply) }
-        set { store(newValue, Key.grammarAutoApply) }
     }
     public var autoCapitalize: Bool {
         get { defaults.bool(forKey: Key.autoCapitalize) }

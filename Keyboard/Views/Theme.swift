@@ -16,7 +16,6 @@ struct Theme {
     let shadow: UIColor
     let secondaryLabel: UIColor
     let separator: UIColor
-    let grammar: UIColor
 
     static let light = Theme(
         key: .white,
@@ -28,8 +27,7 @@ struct Theme {
         onAccent: .white,
         shadow: UIColor(red: 0.45, green: 0.49, blue: 0.56, alpha: 0.45),
         secondaryLabel: UIColor(red: 0.28, green: 0.32, blue: 0.39, alpha: 1),
-        separator: UIColor(red: 0.70, green: 0.74, blue: 0.80, alpha: 1),
-        grammar: UIColor(red: 0.93, green: 0.49, blue: 0.16, alpha: 1)
+        separator: UIColor(red: 0.70, green: 0.74, blue: 0.80, alpha: 1)
     )
 
     static let dark = Theme(
@@ -42,8 +40,7 @@ struct Theme {
         onAccent: UIColor(red: 0.03, green: 0.10, blue: 0.09, alpha: 1),
         shadow: UIColor(white: 0, alpha: 0.6),
         secondaryLabel: UIColor(white: 0.62, alpha: 1),
-        separator: UIColor(white: 0.28, alpha: 1),
-        grammar: UIColor(red: 1.0, green: 0.62, blue: 0.30, alpha: 1)
+        separator: UIColor(white: 0.28, alpha: 1)
     )
 
     static func roundedFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {

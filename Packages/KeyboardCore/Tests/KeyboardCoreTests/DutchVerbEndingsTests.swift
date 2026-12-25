@@ -9,7 +9,7 @@ final class DutchVerbEndingsTests: XCTestCase {
         for part in sentence.split(separator: " ") {
             let core = marks.contains(part.last!) ? part.dropLast() : part
             text += (text.isEmpty ? "" : " ") + core
-            if let fix = GrammarChecker().check(text, separator: core == part ? " " : String(part.last!), language: .dutch), fix.autoApply {
+            if let fix = DutchVerbEndings.fix(text, separator: core == part ? " " : String(part.last!)) {
                 text = text.dropLast(fix.original.count) + fix.replacement
             }
             if core != part { text.append(part.last!) }
@@ -42,8 +42,18 @@ final class DutchVerbEndingsTests: XCTestCase {
         }
     }
 
+    /// Not certain enough to change someone's text, so nothing happens.
+    func testDoubtfulCasesAreLeftAlone() {
+        for sentence in ["Tom vind schaken leuk", "Hij is groter als ik", "Hun hebben gelijk", "ik ga de de stad in"] {
+            XCTAssertEqual(Self.typed(sentence), sentence)
+        }
+    }
+
     func testCorrectSentencesStay() {
         for sentence in [
+            "Bedankt voor je antwoord", "Kun jij antwoord geven", "Het land is groot", "Dat antwoord is goed", "Die strijd is voorbij",
+            "Ben je bereid om te komen", "Je kleed is mooi", "Wat vind je land van herkomst", "Wat ik je bied is veel", "Als ik ze vind dan bel ik",
+            "Van je houd ik het meest", "Hij heeft je verleid", "Heb je beantwoord wat hij vroeg", "Als je je bed opmaakt", "Later als ik groot ben",
             "Dat vind ik leuk.", "Wat vind je ervan?", "Wat vindt je moeder ervan?", "Hij vindt je ook leuk.", "Zijn moeder vertelt een verhaal.",
             "Als ik je vind, bel ik.", "Wat houdt je tegen?", "Wie heeft dat betaald?", "Heb je hun dat echt verteld?", "Krijg ik betaald voor dit werk?",
             "Als het koud is verandert alles.", "Dat hij verteld heeft wat er is gebeurd, is goed.", "Het verhaal dat verteld moet worden.",

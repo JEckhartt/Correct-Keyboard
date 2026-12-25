@@ -9,7 +9,7 @@ final class DutchCorpusTests: XCTestCase {
         return (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
     }()
 
-    func testGrammarLeavesGoodSentencesAlone() {
+    func testVerbEndingsLeaveGoodSentencesAlone() {
         XCTAssertEqual(Self.sentences.count, 4000)
         let changed = Self.sentences.map { DutchVerbEndingsTests.typed($0) }.enumerated().filter { $0.element != Self.sentences[$0.offset] }.map(\.element)
         // These writers really did make a mistake.

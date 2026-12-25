@@ -5,20 +5,58 @@ import Foundation
 ///
 /// A verb can be judged at three moments: as soon as it is typed ("ik wordt"), when the next word is
 /// known ("dat vind | hij"), or when the sentence ends ("wat vindt je?").
-struct DutchVerbEndings {
-    typealias Token = GrammarChecker.Token
+public struct DutchVerbEndings {
+    /// Replace `original`, which the text ends with, by `replacement`.
+    public struct Fix: Equatable, Sendable {
+        public let original: String
+        public let replacement: String
+    }
+
+    struct Token {
+        let raw: String     // as typed, including trailing punctuation
+        let word: String    // lowercased, punctuation stripped
+        /// Punctuation at the end, also inside a closing quote or bracket.
+        private var mark: Character? { raw.last { !"\"”’')»".contains($0) } }
+        var endsClause: Bool { mark.map { ",;:.!?…".contains($0) } ?? false || closesQuote }
+        private var closesQuote: Bool {
+            guard let first = raw.first, let last = raw.last else { return false }
+            return raw.count > 1 && "\"”".contains(last) && !"\"“„".contains(first)
+        }
+        var endsSentence: Bool { mark.map { ".!?…".contains($0) } ?? false }
+    }
 
     /// The current sentence, up to and including the word just finished.
     let tokens: [Token]
     /// The user just typed . ? ! , : ; or return, so nothing follows the last word in this clause.
     let closing: Bool
 
-    enum Certainty { case sure, likely }
     struct Verdict {
         let index: Int
         let word: String
-        let certainty: Certainty
-        let message: String
+    }
+
+    /// What to change now that a word is finished, or nil. `text` is everything before the `separator`
+    /// the user just typed.
+    public static func fix(_ text: String, separator: String = " ") -> Fix? {
+        let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\u{00A0}" }).suffix(14).map { part -> Token in
+            let raw = String(part)
+            let punctuation = CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'’"))
+            return Token(raw: raw, word: raw.lowercased().trimmingCharacters(in: punctuation))
+        }
+        // Only the sentence being typed.
+        let begin = words.dropLast().lastIndex(where: \.endsSentence).map { $0 + 1 } ?? 0
+        let tokens = Array(words[begin...])
+        guard let last = tokens.last, !last.word.isEmpty, !last.endsClause else { return nil }
+        let closing = separator.last.map { ".!?,;:\n".contains($0) } ?? false
+        guard let verdict = DutchVerbEndings(tokens: tokens, closing: closing).check() else { return nil }
+
+        let wrong = tokens[verdict.index]
+        // Keeps capitals and anything around the word, like a quote.
+        guard let range = wrong.raw.range(of: wrong.word, options: .caseInsensitive) else { return nil }
+        let right = wrong.raw.replacingCharacters(in: range, with: Casing.apply(from: String(wrong.raw[range]), to: verdict.word))
+        let rest = tokens[(verdict.index + 1)...].map(\.raw)
+        let fix = Fix(original: ([wrong.raw] + rest).joined(separator: " "), replacement: ([right] + rest).joined(separator: " "))
+        return text.hasSuffix(fix.original) ? fix : nil
     }
 
     // MARK: Word classes
@@ -256,7 +294,7 @@ struct DutchVerbEndings {
         let opens = i - 1 == start || DutchVerbEndings.coordinators.contains(tokens[i - 2].word) && subject != "ik"
             || ["dat", "omdat", "of", "wat"].contains(tokens[i - 2].word)
         guard opens else { return nil }
-        func say(_ word: String) -> Verdict { Verdict(index: i, word: word, certainty: .sure, message: "\(subject) \(word)") }
+        func say(_ word: String) -> Verdict { Verdict(index: i, word: word) }
         switch subject {
         case "ik": return ["bent": "ben", "hebt": "heb", "heeft": "heb", "gaat": "ga", "doet": "doe", "ziet": "zie", "staat": "sta", "komt": "kom", "wilt": "wil", "zult": "zal", "kunt": "kan"][verb].map(say)
         case "jij": return ["heb": "hebt", "heeft": "hebt", "ben": "bent", "is": "bent", "ga": "gaat", "doe": "doet"][verb].map(say)
@@ -295,8 +333,8 @@ struct DutchVerbEndings {
         // "het Verenigd Koninkrijk"
         if i > 0, tokens[i].raw.first(where: \.isLetter)?.isUppercase == true, i > start { return nil }
 
-        func say(_ word: String, _ certainty: Certainty, _ message: String) -> Verdict {
-            Verdict(index: i, word: word, certainty: certainty, message: message)
+        func say(_ word: String) -> Verdict {
+            Verdict(index: i, word: word)
         }
         /// "je"/"u" can be the object ("als ik je vind", "voor u bied ik") as well as the subject.
         func isSubject(_ w: String) -> Bool {
@@ -308,69 +346,58 @@ struct DutchVerbEndings {
             // "ik wordt"
             // ("hij en ik wordt …", "iemand als ik houdt van …": there "ik" is not the subject.)
             if previous == "ik", !(i - 2 >= start && tokens[i - 2].word == "en"), !(i - 2 > start && tokens[i - 2].word == "als") {
-                return say(stem, .sure, "ik \(stem): zonder t")
+                return say(stem)
             }
             // "daar houdt ik van"
-            if next == "ik" { return say(stem, .sure, "\(stem) ik: zonder t") }
+            if next == "ik" { return say(stem) }
             // "omdat ik je leuk vindt"
             if endsClause(next, ends) || next.map({ DutchVerbEndings.prepositions.contains($0) }) == true, verbFinalSubject(i) == .ik {
-                return say(stem, .sure, "ik … \(stem): zonder t")
+                return say(stem)
             }
             // "wordt jij"
-            if next == "jij" { return say(stem, .sure, "\(stem) jij: geen t als 'jij' erachter staat") }
+            if next == "jij" { return say(stem) }
             // "wat vindt je ervan", but "wat vindt je moeder"
             // "wat weerhoudt je", "wat houdt je bezig": there "wat" is the subject.
             let whatDoesIt = previous == "wat" && ["houd", "bind", "leid", "red", "beweeg"].contains(where: { stem.hasSuffix($0) })
             if next == "je", !whatDoesIt, (start..<i).allSatisfy({ DutchVerbEndings.inversionOpeners.contains(tokens[$0].word) }) {
                 if ends || afterNext.map({ DutchVerbEndings.notAfterPossessive.contains($0) }) == true {
-                    return say(stem, .sure, "\(stem) je: geen t als 'je' erachter staat")
+                    return say(stem)
                 }
             }
             // "hij heeft veel besteedt"
             if DutchVerbs.participleStems.contains(stem), previous != nil, auxiliary(before: i) == .clear {
-                return say(stem, .sure, "Voltooid deelwoord: \(stem)")
+                return say(stem)
             }
             return nil
 
         case .bareStem(let stem):
             let fixed = stem + "t"
-            let message = "stam + t: \(fixed)"
             if let previous {
-                if DutchVerbEndings.fixedSubjects.contains(previous), !(ik && previous != "hij") { return say(fixed, .sure, "\(previous) \(fixed): stam + t") }
-                if ["je", "u"].contains(previous), isSubject(previous) { return say(fixed, .sure, "\(previous) \(fixed): stam + t") }
+                if DutchVerbEndings.fixedSubjects.contains(previous), !(ik && previous != "hij") { return say(fixed) }
+                if ["je", "u"].contains(previous), isSubject(previous) { return say(fixed) }
             }
-            if endsClause(next, ends), verbFinalSubject(i) == .singular { return say(fixed, .sure, message) }
+            if endsClause(next, ends), verbFinalSubject(i) == .singular { return say(fixed) }
             guard known, !ik else { return nil }
             if let next, DutchVerbEndings.firstAndSecond.contains(next) { return nil }
             // "vind hij", "hoe word u"
-            if let next, ["hij", "men", "u"].contains(next), previous != "ik", previous != nil || next != "u" { return say(fixed, .sure, message) }
+            if let next, ["hij", "men", "u"].contains(next), previous != "ik", previous != nil || next != "u" { return say(fixed) }
             guard let previous else {
-                // "Houd Tom van zwemmen?"
-                let asks = stem == "word" && (next == "de" || next == "het")
-                return next != nil && (asks || isName(i + 1)) ? say(fixed, .likely, message) : nil
+                return nil
             }
-            if DutchVerbEndings.looseSubjects.contains(previous), isSubject(previous) { return say(fixed, .sure, message) }
+            if DutchVerbEndings.looseSubjects.contains(previous), isSubject(previous) { return say(fixed) }
             // "hoe vind Jan dat", "wanneer word het laat"
-            if ["wat", "hoe", "waar", "waarom", "wanneer"].contains(previous), next != nil { return say(fixed, .sure, message) }
-            if nounSubject(before: i) { return say(fixed, .sure, message) }
-            // "Tom vind dat". At the start of a sentence every word has a capital, so only suggest there.
-            if isName(i - 1), next != nil { return say(fixed, i - 1 > start ? .sure : .likely, message) }
-            // "vanavond word alles anders"
-            if stem == "word", next != nil, !DutchVerbEndings.coordinators.contains(previous), !DutchVerbEndings.interjections.contains(previous) {
-                return say(fixed, .likely, message)
-            }
+            if ["wat", "hoe", "waar", "waarom", "wanneer"].contains(previous), next != nil { return say(fixed) }
+            if nounSubject(before: i) { return say(fixed) }
+            // "… dat Tom vind". At the start of a sentence every word has a capital, so it says nothing there.
+            if isName(i - 1), next != nil, i - 1 > start { return say(fixed) }
             return nil
 
         case .doubleStem(let stem):
             guard let previous, known, !ik, !mayBeParticiple(i) else { return nil }
-            if ends, next == nil, verbFinalSubject(i) == .singular { return say(stem + "t", .likely, "stam + t: \(stem)t") }
-            if next == "hij" { return say(stem + "t", .sure, "\(stem)t hij: stam + t") }
+            if next == "hij" { return say(stem + "t") }
             if let next, DutchVerbEndings.clusterVerbs.contains(next) || DutchVerbEndings.firstAndSecond.contains(next) { return nil }
             if DutchVerbEndings.fixedSubjects.contains(previous) || ["zij", "ze"].contains(previous) {
-                return say(stem + "t", .sure, "\(previous) \(stem)t: stam + t")
-            }
-            if ["het", "dat"].contains(previous) || nounSubject(before: i), let next, !DutchVerbEndings.prepositions.contains(next) {
-                return say(stem + "t", .likely, "stam + t: \(stem)t")
+                return say(stem + "t")
             }
             return nil
 
@@ -378,26 +405,26 @@ struct DutchVerbEndings {
             // "het is gebeurt"
             if previous != nil {
                 switch auxiliary(before: i) {
-                case .clear: return say(x + "d", .sure, "Voltooid deelwoord: \(x)d")
-                case .doubtful: return ends && next == nil ? say(x + "d", .sure, "Voltooid deelwoord: \(x)d") : nil
+                case .clear: return say(x + "d")
+                case .doubtful: return ends && next == nil ? say(x + "d") : nil
                 case .none: break
                 }
             }
             // "hij raakte verdwaalt", "staat bekent om"
             if let previous, ["raak", "raakt", "raakte", "raken", "raakten", "sta", "staat", "staan", "stond", "stonden", "krijg", "krijgt", "kreeg", "krijgen", "blijft", "bleef", "lijkt", "leek"].contains(previous) {
-                return say(x + "d", .sure, "Voltooid deelwoord: \(x)d")
+                return say(x + "d")
             }
             // "omdat hij het vertelt heeft."
             if let next, ends, DutchVerbEndings.auxiliaries.contains(next) {
-                return say(x + "d", .sure, "Voltooid deelwoord: \(x)d")
+                return say(x + "d")
             }
             if previous == "ik", known {
-                if let next, DutchVerbEndings.auxiliaries.contains(next) { return say(x + "d", .sure, "Voltooid deelwoord: \(x)d") }
-                return say(x, .sure, "ik \(x): zonder t")
+                if let next, DutchVerbEndings.auxiliaries.contains(next) { return say(x + "d") }
+                return say(x)
             }
-            if next == "jij" { return say(x, .sure, "\(x) jij: geen t als 'jij' erachter staat") }
-            if next == "ik" { return say(x, .sure, "\(x) ik: zonder t") }
-            if ends, next == nil, verbFinalSubject(i) == .ik { return say(x, .sure, "ik … \(x): zonder t") }
+            if next == "jij" { return say(x) }
+            if next == "ik" { return say(x) }
+            if ends, next == nil, verbFinalSubject(i) == .ik { return say(x) }
             return nil
 
         case .participle(let x):
@@ -405,34 +432,27 @@ struct DutchVerbEndings {
             guard x != "verkeer" else { return nil }
             guard known, !mayBeParticiple(i) else { return nil }
             if ends, next == nil, let subject = verbFinalSubject(i) {
-                return subject == .ik ? say(x, .likely, "ik … \(x): zonder d")
-                    : say(x + "t", DutchVerbEndings.adjectives.contains(x) ? .likely : .sure, "stam + t: \(x)t")
+                return subject == .ik || DutchVerbEndings.adjectives.contains(x) ? nil : say(x + "t")
             }
             if let next, DutchVerbEndings.clusterVerbs.contains(next) { return nil }
             // "dan verteld hij"
-            if next == "hij", previous != nil { return say(x + "t", .sure, "hij \(x)t: stam + t") }
+            if next == "hij", previous != nil { return say(x + "t") }
             guard let previous else { return nil }
             if let next, next != "jullie", DutchVerbEndings.firstAndSecond.contains(next) { return nil }
-            if previous == "ik" { return DutchVerbEndings.adjectives.contains(x) ? nil : say(x, .likely, "ik \(x): zonder d") }
-            guard !ik else { return nil }
+            guard previous != "ik", !ik else { return nil }
             if DutchVerbEndings.adjectives.contains(x) {
                 // "het verbaasd me"
-                if ["het", "dat"].contains(previous), let next, ["me", "mij", "hem", "ons"].contains(next) { return say(x + "t", .sure, "stam + t: \(x)t") }
+                if ["het", "dat"].contains(previous), let next, ["me", "mij", "hem", "ons"].contains(next) { return say(x + "t") }
                 // "dat hij verliefd op haar was", "vroeg zij verwonderd."
                 if next.map({ DutchVerbEndings.prepositions.contains($0) }) ?? true { return nil }
             }
-            if DutchVerbEndings.fixedSubjects.contains(previous) { return say(x + "t", .sure, "\(previous) \(x)t: stam + t") }
-            if ["je", "u"].contains(previous), isSubject(previous) { return say(x + "t", .likely, "\(previous) \(x)t: stam + t") }
-            if ["mij", "jou", "hem", "ons", "hen"].contains(previous), next != nil { return say(x + "t", .likely, "stam + t: \(x)t") }
+            if DutchVerbEndings.fixedSubjects.contains(previous) { return say(x + "t") }
             if DutchVerbEndings.looseSubjects.contains(previous), isSubject(previous) {
                 // "het bekende", "dat vermoeid kijkt": as good as an adjective, unless a person is doing it.
                 if DutchVerbEndings.adjectives.contains(x), !["ze", "zij", "iemand", "iedereen", "niemand"].contains(previous) { return nil }
                 let pointsBack = ["die", "dat", "wat", "er", "wie"].contains(previous) && i - 1 > start
                 if let next, pointsBack, DutchVerbEndings.prepositions.contains(next) { return nil }
-                return say(x + "t", .sure, "\(previous) \(x)t: stam + t")
-            }
-            if !DutchVerbEndings.adjectives.contains(x), nounSubject(before: i) || isName(i - 1), next.map({ !DutchVerbEndings.prepositions.contains($0) }) ?? ends {
-                return say(x + "t", .likely, "stam + t: \(x)t")
+                return say(x + "t")
             }
             return nil
         }

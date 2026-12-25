@@ -19,7 +19,6 @@ public struct Suggestion: Equatable, Sendable {
         case completion
         case prediction
         case emoji
-        case grammar(GrammarFix)
     }
 
     public let text: String
@@ -201,7 +200,7 @@ public final class SuggestionEngine {
             .filter { !isName || $0.word.first?.isUppercase == true }
         guard let best = ranked.first else { return nil }
         // Two equally good options: don't guess, let the user pick from the bar. Except for d/t/dt:
-        // there the grammar has the last word.
+        // there the rest of the sentence decides.
         let ending = CharacterSet(charactersIn: "dt")
         let rival = ranked.dropFirst().first {
             $0.word.lowercased().trimmingCharacters(in: ending) != best.word.lowercased().trimmingCharacters(in: ending)

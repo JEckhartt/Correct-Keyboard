@@ -6,7 +6,7 @@ public enum LayoutStyle: String, Sendable {
 }
 
 /// A language the keyboard can type in. Each language brings its own layout,
-/// accent alternates, spell checker code, quick fixes and grammar rules.
+/// accent alternates, spell checker code, and quick fixes.
 public enum KeyboardLanguage: String, CaseIterable, Codable, Sendable {
     case dutch = "nl"
     case english = "en"
