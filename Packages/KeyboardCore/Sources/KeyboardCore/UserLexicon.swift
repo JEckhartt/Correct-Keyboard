@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 /// What the keyboard learns from the user: words they use, words they insist on
 /// (by undoing a correction) and which word tends to follow which.
@@ -8,6 +9,19 @@ public final class UserLexicon {
         var counts: [String: Int] = [:]
         var learned: Set<String> = []
         var bigrams: [String: [String: Int]] = [:]
+        /// How the user writes a word when it isn't all lower case: "Amsterdam", "I", "SMS".
+        var spellings: [String: String] = [:]
+
+        init() {}
+
+        /// Files from before `spellings` existed must keep loading.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            counts = try c.decodeIfPresent([String: Int].self, forKey: .counts) ?? [:]
+            learned = try c.decodeIfPresent(Set<String>.self, forKey: .learned) ?? []
+            bigrams = try c.decodeIfPresent([String: [String: Int]].self, forKey: .bigrams) ?? [:]
+            spellings = try c.decodeIfPresent([String: String].self, forKey: .spellings) ?? [:]
+        }
     }
 
     private var data = Snapshot()
@@ -35,6 +49,7 @@ public final class UserLexicon {
         let w = UserLexicon.key(word)
         guard w.count > 1 || w.first?.isLetter == true, !w.contains(where: \.isNumber) else { return }
         data.counts[w, default: 0] += 1
+        noteSpelling(of: word, key: w, startsClause: previous == nil)
         if let previous {
             let p = UserLexicon.key(previous)
             var followers = data.bigrams[p, default: [:]]
@@ -49,6 +64,19 @@ public final class UserLexicon {
         dirty = true
     }
 
+    /// The latest spelling wins, except where a capital says nothing about the word itself:
+    /// at the start of a sentence, or when shouting.
+    private func noteSpelling(of word: String, key: String, startsClause: Bool) {
+        if word == key {
+            data.spellings.removeValue(forKey: key)
+        } else if !(startsClause && String(word.dropFirst()) == String(key.dropFirst())),
+                  !(word.count > 4 && word == word.uppercased()) {
+            data.spellings[key] = word
+        }
+    }
+
+    private func spelled(_ key: String) -> String { data.spellings[key] ?? key }
+
     /// The user explicitly kept this word: never autocorrect it again.
     public func learn(_ word: String) {
         data.learned.insert(UserLexicon.key(word))
@@ -59,8 +87,12 @@ public final class UserLexicon {
         let w = UserLexicon.key(word)
         data.learned.remove(w)
         data.counts.removeValue(forKey: w)
+        data.spellings.removeValue(forKey: w)
         dirty = true
     }
+
+    /// Kept on purpose, not just typed often.
+    public func isTaught(_ word: String) -> Bool { data.learned.contains(UserLexicon.key(word)) }
 
     public func isLearned(_ word: String) -> Bool {
         let w = UserLexicon.key(word)
@@ -77,7 +109,7 @@ public final class UserLexicon {
             .filter { $0.value >= 2 }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(limit)
-            .map(\.key)
+            .map { spelled($0.key) }
     }
 
     public func completions(prefix: String, limit: Int = 3) -> [String] {
@@ -87,7 +119,7 @@ public final class UserLexicon {
             .filter { $0.key.count > p.count && $0.key.hasPrefix(p) && ($0.value >= 2 || data.learned.contains($0.key)) }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(limit)
-            .map(\.key)
+            .map { spelled($0.key) }
     }
 
     public func reset() {
@@ -96,14 +128,24 @@ public final class UserLexicon {
         save()
     }
 
+    /// One at a time, so an older copy never lands on top of a newer one.
+    private static let saving = DispatchQueue(label: "nl.correct.lexicon", qos: .utility)
+
+    /// Returns once the file is written.
     public func save() {
+        saveInBackground()
+        UserLexicon.saving.sync {}
+    }
+
+    /// Encoding a full vocabulary takes long enough to notice between two key presses.
+    public func saveInBackground() {
         guard dirty, let url = storageURL else { return }
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(data).write(to: url, options: .atomic)
-            dirty = false
-        } catch {
+        dirty = false
+        let snapshot = data
+        UserLexicon.saving.async {
             // Losing a learning session is not worth crashing a keyboard over.
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
         }
     }
 
@@ -117,6 +159,7 @@ public final class UserLexicon {
         for (word, _) in victims {
             data.counts.removeValue(forKey: word)
             data.bigrams.removeValue(forKey: word)
+            data.spellings.removeValue(forKey: word)
         }
     }
 }

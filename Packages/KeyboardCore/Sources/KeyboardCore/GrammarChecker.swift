@@ -8,12 +8,15 @@ public struct GrammarFix: Equatable, Sendable {
     public let message: String
     /// Safe enough to apply without asking.
     public let autoApply: Bool
+    /// May still turn out to be right: show it, but never rewrite it unasked.
+    public let onlySuggest: Bool
 
-    public init(original: String, replacement: String, message: String, autoApply: Bool = false) {
+    public init(original: String, replacement: String, message: String, autoApply: Bool = false, onlySuggest: Bool = false) {
         self.original = original
         self.replacement = replacement
         self.message = message
         self.autoApply = autoApply
+        self.onlySuggest = onlySuggest
     }
 }
 
@@ -30,7 +33,7 @@ public struct GrammarChecker: Sendable {
 
     /// `text` is everything before the separator the user just typed.
     public func check(_ text: String, language: KeyboardLanguage) -> GrammarFix? {
-        let tokens = tail(of: text, count: 4)
+        let tokens = tail(of: text, count: 6)
         guard let last = tokens.last, !last.word.isEmpty, !last.endsClause else { return nil }
 
         let rules: [([Token]) -> GrammarFix?]
@@ -63,14 +66,14 @@ public struct GrammarChecker: Sendable {
     }
 
     /// Replaces the last `n` tokens' text, preserving a leading capital.
-    private func fix(_ tokens: [Token], last n: Int, with words: [String], _ message: String, auto: Bool = false) -> GrammarFix? {
+    private func fix(_ tokens: [Token], last n: Int, with words: [String], _ message: String, onlySuggest: Bool = false) -> GrammarFix? {
         guard tokens.count >= n else { return nil }
         let originals = tokens.suffix(n).map(\.raw)
         let original = originals.joined(separator: " ")
         var replacement = words.joined(separator: " ")
         if original.first?.isUppercase == true { replacement = Casing.capitalizedFirst(replacement) }
         guard replacement != original else { return nil }
-        return GrammarFix(original: original, replacement: replacement, message: message, autoApply: auto)
+        return GrammarFix(original: original, replacement: replacement, message: message, onlySuggest: onlySuggest)
     }
 
     private func pair(_ tokens: [Token]) -> (Token, Token)? {
@@ -91,11 +94,32 @@ public struct GrammarChecker: Sendable {
         "glijd", "mijd", "vermijd", "snijd", "strijd", "land", "brand", "red", "laad", "kleed",
         "verbreed", "duld", "scheid", "beleid", "ontbind", "overschrijd", "bevind", "onderhoud"
     ]
+    /// Of those, the ones that are only ever a verb. The others are also nouns, adjectives or
+    /// participles: "je antwoord", "het land is", "ben je bereid", "heb je beantwoord".
+    static let dutchVerbOnlyStems = dutchDStems.subtracting([
+        "antwoord", "beantwoord", "raad", "bereid", "strijd", "land", "brand", "kleed", "beleid", "onderhoud",
+        "verleid", "verbreed"
+    ])
     /// Always the subject, so "jij word" is wrong on its own.
     static let dutchSureSubjects: Set<String> = ["jij", "je", "u", "men"]
     /// Could be a fronted object: "Dat vind ik leuk" is correct, so wait for the next word.
     static let dutchMaybeSubjects: Set<String> = ["hij", "zij", "ze", "het", "dat", "die", "wie", "er", "dit"]
     static let dutchInvertedSubjects: Set<String> = ["ik", "jij", "je", "we", "wij", "u", "jullie", "ze", "zij", "hij"]
+
+    static let dutchClauseOpeners: Set<String> = ["dat", "als", "omdat", "of", "en", "maar", "want", "wat", "die", "toen", "terwijl", "zodat", "hoe", "waar", "wanneer"]
+    static let dutchPrepositions: Set<String> = ["voor", "bij", "met", "van", "aan", "op", "over", "naar", "tegen", "door", "zonder", "achter", "in", "om", "tussen"]
+
+    /// Whether the word at `index` is an object, so the verb after it belongs to "ik":
+    /// "als ik je vind", "wat ik ze bied", "van je houd ik".
+    private func belongsToIk(_ tokens: [Token], at index: Int) -> Bool {
+        guard index > 0 else { return false }
+        if GrammarChecker.dutchPrepositions.contains(tokens[index - 1].word) { return true }
+        for token in tokens[..<index].reversed() {
+            if token.endsClause || GrammarChecker.dutchClauseOpeners.contains(token.word) { return false }
+            if token.word == "ik" { return true }
+        }
+        return false
+    }
 
     private func dutchDT(_ tokens: [Token]) -> GrammarFix? {
         guard let (a, b) = pair(tokens) else { return nil }
@@ -104,14 +128,16 @@ public struct GrammarChecker: Sendable {
             return fix(tokens, last: 2, with: [a.raw, String(b.raw.dropLast())], "Na 'ik' geen -t: ik \(b.word.dropLast())")
         }
         // "jij word" → "jij wordt"
-        if GrammarChecker.dutchSureSubjects.contains(a.word), GrammarChecker.dutchDStems.contains(b.word) {
+        if GrammarChecker.dutchSureSubjects.contains(a.word), GrammarChecker.dutchVerbOnlyStems.contains(b.word),
+           !belongsToIk(tokens, at: tokens.count - 2) {
             return fix(tokens, last: 2, with: [a.raw, b.raw + "t"], "Stam + t: \(a.word) \(b.word)t")
         }
         // "hij word ziek" → "hij wordt ziek", but leave "dat vind ik" alone.
         if tokens.count >= 3 {
             let s = tokens[tokens.count - 3]
             if !s.endsClause, GrammarChecker.dutchMaybeSubjects.contains(s.word),
-               GrammarChecker.dutchDStems.contains(a.word), !GrammarChecker.dutchInvertedSubjects.contains(b.word) {
+               GrammarChecker.dutchVerbOnlyStems.contains(a.word), !GrammarChecker.dutchInvertedSubjects.contains(b.word),
+               !belongsToIk(tokens, at: tokens.count - 3) {
                 return fix(tokens, last: 3, with: [s.raw, a.raw + "t", b.raw], "Stam + t: \(s.word) \(a.word)t")
             }
         }
@@ -144,8 +170,15 @@ public struct GrammarChecker: Sendable {
     ]
 
     private func dutchComparative(_ tokens: [Token]) -> GrammarFix? {
-        guard let (a, b) = pair(tokens), b.word == "als", GrammarChecker.dutchComparatives.contains(a.word) else { return nil }
-        return fix(tokens, last: 1, with: ["dan"], "Na een vergrotende trap: 'dan'")
+        guard let (a, b) = pair(tokens) else { return nil }
+        // "beter als mij": certain. "beter als" alone is not: "het is beter als je komt" is fine.
+        if tokens.count >= 3, a.word == "als", ["mij", "jou", "hem"].contains(b.word),
+           GrammarChecker.dutchComparatives.contains(tokens[tokens.count - 3].word) {
+            return fix(tokens, last: 2, with: ["dan", b.raw], "Na een vergrotende trap: 'dan'")
+        }
+        // About people and things, "groter als" is nearly always a comparison.
+        guard b.word == "als", ["groter", "kleiner", "ouder", "jonger", "slimmer"].contains(a.word) else { return nil }
+        return fix(tokens, last: 1, with: ["dan"], "Na een vergrotende trap: 'dan'", onlySuggest: true)
     }
 
     static let dutchPluralVerbs: Set<String> = [
@@ -162,8 +195,8 @@ public struct GrammarChecker: Sendable {
     // MARK: - English
 
     private func startsWithVowelSound(_ word: String) -> Bool {
-        let consonantSounding = ["uni", "use", "usu", "uti", "ure", "eu", "one", "once", "ewe", "uk"]
-        let vowelSounding = ["hour", "honest", "honor", "honour", "heir"]
+        let consonantSounding = ["uni", "use", "usu", "uti", "ure", "eu", "one", "once", "ewe", "uk", "ubiq"]
+        let vowelSounding = ["hour", "honest", "honor", "honour", "heir", "unident", "unim", "unin", "uniss"]
         if vowelSounding.contains(where: word.hasPrefix) { return true }
         if consonantSounding.contains(where: word.hasPrefix) { return false }
         return word.first.map { "aeiou".contains($0) } ?? false
@@ -171,7 +204,11 @@ public struct GrammarChecker: Sendable {
 
     private func englishArticle(_ tokens: [Token]) -> GrammarFix? {
         guard let (a, b) = pair(tokens), a.word == "a" || a.word == "an",
-              b.word.count > 1, b.word.allSatisfy(\.isLetter) else { return nil }
+              b.word.count > 1, b.word.allSatisfy(\.isLetter),
+              // Spelled out letter by letter: "an SMS", but "a NATO base".
+              b.raw != b.raw.uppercased(),
+              // "Plan a is better": the letter, not the article.
+              !["is", "and", "or", "in", "as", "are", "of", "on", "at", "if", "it"].contains(b.word) else { return nil }
         let wantsAn = startsWithVowelSound(b.word)
         if wantsAn && a.word == "a" {
             return fix(tokens, last: 2, with: ["an", b.raw], "Use 'an' before a vowel sound")
@@ -195,7 +232,7 @@ public struct GrammarChecker: Sendable {
 
     private func englishThen(_ tokens: [Token]) -> GrammarFix? {
         guard let (a, b) = pair(tokens), b.word == "then", GrammarChecker.englishComparatives.contains(a.word) else { return nil }
-        return fix(tokens, last: 1, with: ["than"], "Comparisons use 'than'")
+        return fix(tokens, last: 1, with: ["than"], "Comparisons use 'than'", onlySuggest: true)
     }
 
     private func englishYourWelcome(_ tokens: [Token]) -> GrammarFix? {
@@ -217,7 +254,7 @@ public struct GrammarChecker: Sendable {
 
     private func germanComparative(_ tokens: [Token]) -> GrammarFix? {
         guard let (a, b) = pair(tokens), b.word == "wie", GrammarChecker.germanComparatives.contains(a.word) else { return nil }
-        return fix(tokens, last: 1, with: ["als"], "Nach dem Komparativ: 'als'")
+        return fix(tokens, last: 1, with: ["als"], "Nach dem Komparativ: 'als'", onlySuggest: true)
     }
 
     // MARK: - French
@@ -227,7 +264,8 @@ public struct GrammarChecker: Sendable {
         let elisions: [String: String] = ["si": "s'", "que": "qu'", "je": "j'", "ne": "n'", "le": "l'", "la": "l'", "de": "d'", "me": "m'", "te": "t'", "se": "s'"]
         guard let short = elisions[a.word], let first = b.word.first else { return nil }
         let mutedH: Set<String> = ["homme", "hommes", "heure", "heures", "hôtel", "histoire", "habite", "hiver", "habitude"]
-        guard "aeiouéèêàâîôû".contains(first) || mutedH.contains(b.word) else { return nil }
+        let noElision: Set<String> = ["onze", "onzième", "oui"]
+        guard "aeiouéèêàâîôû".contains(first) || mutedH.contains(b.word), !noElision.contains(b.word) else { return nil }
         // "si" only elides before il/ils.
         if a.word == "si" && !(b.word == "il" || b.word == "ils") { return nil }
         return fix(tokens, last: 2, with: [short + b.raw], "Élision : \(short)\(b.word)")
@@ -236,9 +274,11 @@ public struct GrammarChecker: Sendable {
     // MARK: - All languages
 
     static let allowedRepeats: [KeyboardLanguage: Set<String>] = [
-        .dutch: ["dat", "die", "heel", "zo", "ha", "nee", "ja"],
-        .english: ["had", "that", "very", "so", "ha", "no", "yes"],
-        .german: ["die", "das", "sehr", "so", "ha", "nein", "ja"],
+        // Often right: "als je je …", "als u u aanmeldt", "dat zijn zijn ouders", "als het het doet".
+        .dutch: ["dat", "die", "heel", "hele", "erg", "veel", "zo", "ha", "nee", "ja", "bla",
+                 "je", "ze", "het", "jullie", "zijn", "haar", "was", "wat"],
+        .english: ["had", "that", "very", "so", "ha", "no", "yes", "is", "do", "bye", "really"],
+        .german: ["die", "das", "der", "sie", "ihr", "sehr", "so", "ha", "nein", "ja"],
         .french: ["nous", "vous", "très", "si", "ha", "non", "oui"]
     ]
 

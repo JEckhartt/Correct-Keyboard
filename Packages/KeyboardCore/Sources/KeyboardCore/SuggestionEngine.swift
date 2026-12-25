@@ -67,6 +67,8 @@ public final class SuggestionEngine {
     /// The word that should replace `word` when the user ends it, or nil to keep it.
     public func autocorrection(for word: String, language: KeyboardLanguage) -> String? {
         guard !word.isEmpty else { return nil }
+        // Kept once by undoing a correction: hands off, also for the fixed list.
+        guard !lexicon.isTaught(word) else { return nil }
         if let fix = QuickFixes.fix(for: word, language: language), fix != word {
             return fix
         }
@@ -87,6 +89,8 @@ public final class SuggestionEngine {
                             language: KeyboardLanguage,
                             autocorrect: Bool) -> SuggestionResult {
         let word = context.currentWord
+        // "im|possible": half a word says nothing, and replacing it would mangle the rest.
+        guard !context.isInsideWord else { return .empty }
         guard !word.isEmpty else {
             return predictions(for: context, language: language)
         }

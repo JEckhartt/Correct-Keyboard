@@ -6,17 +6,32 @@ import KeyboardCore
 final class MockProxy: NSObject, UITextDocumentProxy {
     /// Everything before the cursor.
     var text = ""
+    var after = ""
+    var selectedText: String?
 
     var documentContextBeforeInput: String? { text.isEmpty ? nil : text }
-    var documentContextAfterInput: String? { nil }
-    var selectedText: String? { nil }
+    var documentContextAfterInput: String? { after.isEmpty ? nil : after }
     var documentInputMode: UITextInputMode? { nil }
     var documentIdentifier = UUID()
     var hasText: Bool { !text.isEmpty }
 
-    func insertText(_ string: String) { text += string }
-    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
-    func adjustTextPosition(byCharacterOffset offset: Int) {}
+    func insertText(_ string: String) {
+        selectedText = nil
+        text += string
+    }
+
+    func deleteBackward() {
+        if selectedText != nil { selectedText = nil } else if !text.isEmpty { text.removeLast() }
+    }
+
+    /// Counts UTF-16 units, like iOS.
+    func adjustTextPosition(byCharacterOffset offset: Int) {
+        let all = Array((text + after).utf16)
+        let cursor = min(max(text.utf16.count + offset, 0), all.count)
+        text = String(decoding: all[..<cursor], as: UTF16.self)
+        after = String(decoding: all[cursor...], as: UTF16.self)
+    }
+
     func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
     func unmarkText() {}
 
@@ -182,6 +197,90 @@ final class KeyboardControllerTests: XCTestCase {
         let vc = makeKeyboard()
         type("ik wordt ", in: vc)
         XCTAssertEqual(proxy.text, "Ik word ")
+    }
+
+    func testUncertainGrammarFixIsNeverAppliedUnasked() {
+        preset {
+            $0.languages = [.dutch]
+            $0.grammarAutoApply = true
+        }
+        let vc = makeKeyboard()
+        type("hij is groter als ", in: vc)
+        XCTAssertEqual(proxy.text, "Hij is groter als ")
+        guard case .grammar? = vc.testSlots[1]?.kind else { return XCTFail("It should still be suggested") }
+    }
+
+    // MARK: Editing in existing text
+
+    func testSpaceInsideAWordDoesNotCorrectTheFirstHalf() {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        proxy.text = "It is im"
+        proxy.after = "possible"
+        type(" ", in: vc)
+        XCTAssertEqual(proxy.text, "It is im ")
+    }
+
+    func testSuggestionReusesTheSpaceThatIsAlreadyThere() {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        proxy.text = "Say hel"
+        proxy.after = " world"
+        vc.suggestionStrip(SuggestionStripView(), didSelect: Suggestion(text: "hello", kind: .completion))
+        XCTAssertEqual(proxy.text, "Say hello ")
+        XCTAssertEqual(proxy.after, "world")
+    }
+
+    /// iOS may report the cursor move caused by our own typing.
+    func testUndoStillWorksAfterASelectionCallback() {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        type("dont ", in: vc)
+        vc.selectionDidChange(nil)
+        backspace(vc)
+        XCTAssertEqual(proxy.text, "Dont")
+    }
+
+    func testBackspaceWithASelectionOnlyRemovesTheSelection() {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        type("dont ", in: vc)
+        proxy.selectedText = "world"
+        backspace(vc)
+        XCTAssertEqual(proxy.text, "Don't ")
+        XCTAssertNil(proxy.selectedText)
+    }
+
+    func testCursorMovesOverWholeEmoji() {
+        let vc = makeKeyboard()
+        proxy.text = "a👍"
+        vc.keysView(vc.testKeysView, moveCursorBy: -1)
+        XCTAssertEqual(proxy.text, "a")
+        XCTAssertEqual(proxy.after, "👍")
+    }
+
+    func testFrenchSpacingStaysOutOfLinksAndTimes() {
+        preset {
+            $0.languages = [.french]
+            $0.autocorrect = false
+        }
+        let vc = makeKeyboard()
+        for (before, mark, expected) in [("Bonjour", "!", "Bonjour\u{202F}!"), ("https", ":", "https:"), ("12", ":", "12:")] {
+            proxy.text = before
+            type(mark, in: vc)
+            XCTAssertEqual(proxy.text, expected)
+        }
+    }
+
+    func testKeysFollowTheFieldYouSwitchTo() {
+        let vc = makeKeyboard()
+        XCTAssertEqual(vc.testLayout.rows[0].keys.first?.action, .character("q"))
+        proxy.keyboardType = .numberPad
+        vc.textDidChange(nil)
+        XCTAssertEqual(vc.testLayout.rows[0].keys.first?.action, .character("1"))
+        proxy.keyboardType = .default
+        vc.textDidChange(nil)
+        XCTAssertEqual(vc.testLayout.rows[0].keys.first?.action, .character("q"))
     }
 
     // MARK: Layout settings
@@ -424,9 +523,7 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertLessThanOrEqual(shown.convert(shown.bounds, to: vc.testKeysView).maxY, key.frame.minY)
 
         vc.testKeysView.touchesEnded([touch], with: nil)
-        let gone = expectation(description: "preview disappears")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { gone.fulfill() }
-        wait(for: [gone], timeout: 2)
+        wait(0.3)
         XCTAssertNil(preview(in: vc))
         XCTAssertEqual(proxy.text, "G")
     }
@@ -441,6 +538,67 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(preview(in: vc).flatMap { views(UILabel.self, in: $0).first?.text }, "H")
         vc.testKeysView.touchesCancelled([touch], with: nil)
         XCTAssertNil(preview(in: vc))
+    }
+
+    private func wait(_ seconds: TimeInterval) {
+        let done = expectation(description: "waited")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { done.fulfill() }
+        wait(for: [done], timeout: seconds + 3)
+    }
+
+    func testSlowPressStillTypesThePlainLetter() throws {
+        let vc = makeKeyboard()
+        let e = try keyView("e", in: vc)
+        let touch = FakeTouch(CGPoint(x: e.frame.midX, y: e.frame.midY))
+        vc.testKeysView.touchesBegan([touch], with: nil)
+        wait(0.7)
+        touch.point.x += 3                         // a finger never holds perfectly still
+        vc.testKeysView.touchesMoved([touch], with: nil)
+        vc.testKeysView.touchesEnded([touch], with: nil)
+        XCTAssertEqual(proxy.text, "E")
+    }
+
+    func testSlidingAfterALongPressPicksTheAccent() throws {
+        for (letter, direction, expected) in [("e", CGFloat(1), "É"), ("o", -1, "Ó")] {
+            proxy.text = ""
+            let vc = makeKeyboard()
+            let key = try keyView(letter, in: vc)
+            let touch = FakeTouch(CGPoint(x: key.frame.midX, y: key.frame.midY))
+            vc.testKeysView.touchesBegan([touch], with: nil)
+            wait(0.7)
+            touch.point.x += direction * key.frame.width
+            vc.testKeysView.touchesMoved([touch], with: nil)
+            vc.testKeysView.touchesEnded([touch], with: nil)
+            XCTAssertEqual(proxy.text, expected)
+        }
+    }
+
+    /// Fast two-thumb typing: the next letter lands before the thumb has left the space bar.
+    func testLetterDuringSpaceComesAfterTheSpace() throws {
+        preset { $0.autocorrect = false }
+        let vc = makeKeyboard()
+        proxy.text = "hallo"
+        let space = try XCTUnwrap(views(KeyView.self, in: vc.testKeysView).first { $0.spec.action == .space })
+        let d = try keyView("d", in: vc)
+        let left = FakeTouch(CGPoint(x: space.frame.midX, y: space.frame.midY))
+        let right = FakeTouch(CGPoint(x: d.frame.midX, y: d.frame.midY))
+        vc.testKeysView.touchesBegan([left], with: nil)
+        vc.testKeysView.touchesBegan([right], with: nil)
+        vc.testKeysView.touchesEnded([right], with: nil)
+        vc.testKeysView.touchesEnded([left], with: nil)
+        XCTAssertEqual(proxy.text.lowercased(), "hallo d")
+    }
+
+    /// iOS holds back touches near the screen edges to see if they become a system gesture.
+    func testTouchesAtTheScreenEdgeAreNotDelayed() {
+        let vc = makeKeyboard()
+        let window = UIWindow(frame: vc.view.bounds)
+        let gesture = UITapGestureRecognizer()
+        gesture.delaysTouchesBegan = true
+        window.addGestureRecognizer(gesture)
+        window.addSubview(vc.view)
+        vc.viewDidAppear(false)
+        XCTAssertFalse(gesture.delaysTouchesBegan)
     }
 
     /// The strip is only 30 pt high, so every point of it has to count.
@@ -537,6 +695,11 @@ final class KeyboardControllerTests: XCTestCase {
     func testStatusTextExplainsWhatIsWrong() {
         var status = KeyboardSyncStatus(fullAccess: false, candidates: ["group.x"], reachable: ["group.x"], readable: [])
         XCTAssertTrue(SettingsPanelView.statusText(status).contains("Volledige toegang staat uit"))
+        // Without Full Access the keyboard may be able to read the app's settings, but not send its own.
+        status.appSeenAt = Date().timeIntervalSince1970
+        XCTAssertFalse(SettingsPanelView.statusText(status).contains("beide kanten"))
+        XCTAssertTrue(SettingsPanelView.statusText(status).contains("Volledige toegang staat uit"))
+        status.appSeenAt = nil
         status.fullAccess = true
         status.reachable = []
         XCTAssertTrue(SettingsPanelView.statusText(status).contains("geen gedeelde App Group"))

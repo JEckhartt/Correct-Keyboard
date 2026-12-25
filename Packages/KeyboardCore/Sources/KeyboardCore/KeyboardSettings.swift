@@ -76,9 +76,14 @@ public final class KeyboardSettings {
         }
         for key in Key.synced {
             guard let value = defaults.object(forKey: key) else { continue }
-            // A key we never saw before (first run, or a setting added by an update) is only recorded:
-            // stamping its default would let it overwrite a choice made on the other side.
-            if let seen = baseline[key], !Self.same(seen, value) { stamps[key] = now }
+            if let seen = baseline[key] {
+                if !Self.same(seen, value) { stamps[key] = now }
+            } else if stamps[key] == nil, !Self.same(Self.defaultValues[key], value) {
+                // A key we never saw before (first run, or a setting added by an update) only counts as
+                // changed when it differs from the default: stamping a default would let it overwrite
+                // a choice made on the other side.
+                stamps[key] = now
+            }
             baseline[key] = value
         }
         defaults.set(stamps, forKey: Key.stamps)
@@ -177,26 +182,28 @@ public final class KeyboardSettings {
         defaults.set(now, forKey: Key.modifiedAt)
     }
 
+    static let defaultValues: [String: Any] = [
+        Key.autocorrect: true,
+        Key.suggestions: true,
+        Key.barMode: SuggestionBarMode.compact.rawValue,
+        Key.grammar: true,
+        Key.grammarAutoApply: false,
+        Key.autoCapitalize: true,
+        Key.doubleSpacePeriod: true,
+        Key.numberRow: false,
+        Key.haptics: true,
+        Key.sounds: false,
+        Key.hapticStrength: HapticStrength.medium.rawValue,
+        Key.languages: "nl,en",
+        Key.currentLanguage: "nl",
+        Key.resetLexiconToken: 0
+    ]
+
     public let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.defaults.register(defaults: [
-            Key.autocorrect: true,
-            Key.suggestions: true,
-            Key.barMode: SuggestionBarMode.compact.rawValue,
-            Key.grammar: true,
-            Key.grammarAutoApply: false,
-            Key.autoCapitalize: true,
-            Key.doubleSpacePeriod: true,
-            Key.numberRow: false,
-            Key.haptics: true,
-            Key.sounds: false,
-            Key.hapticStrength: HapticStrength.medium.rawValue,
-            Key.languages: "nl,en",
-            Key.currentLanguage: "nl",
-            Key.resetLexiconToken: 0
-        ])
+        self.defaults.register(defaults: Self.defaultValues)
     }
 
     public var autocorrect: Bool {

@@ -149,3 +149,17 @@ public struct SharedSettings {
         places.filter { $0.file.load() != nil }.map(\.group)
     }
 }
+
+/// What the app may conclude from the keyboard's last sign of life.
+public enum KeyboardContact: Equatable {
+    case never, recent
+    /// Long ago: it may have lost Full Access or its App Group since.
+    case stale
+
+    static let staleAfter: Double = 24 * 60 * 60
+
+    public init(seenAt: Double?, now: Double = Date().timeIntervalSince1970) {
+        guard let seenAt, seenAt > 0 else { self = .never; return }
+        self = now - seenAt > KeyboardContact.staleAfter ? .stale : .recent
+    }
+}

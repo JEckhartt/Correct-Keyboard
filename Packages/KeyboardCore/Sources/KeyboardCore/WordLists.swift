@@ -22,11 +22,11 @@ public enum QuickFixes {
         .dutch: [
             "savonds": "'s avonds", "smorgens": "'s morgens", "sochtends": "'s ochtends",
             "smiddags": "'s middags", "snachts": "'s nachts", "zon'n": "zo'n", "zn": "z'n", "mn": "m'n",
-            "egt": "echt", "nogsteeds": "nog steeds", "opzich": "op zich", "tenminste": "ten minste",
+            "egt": "echt", "nogsteeds": "nog steeds", "opzich": "op zich",
             "persé": "per se", "ofzo": "of zo", "eigelijk": "eigenlijk", "natuurlijkk": "natuurlijk"
         ],
         .german: [
-            "gehts": "geht's", "gibts": "gibt's", "wies": "wie's", "garnicht": "gar nicht",
+            "gehts": "geht's", "gibts": "gibt's", "garnicht": "gar nicht",
             "vieleicht": "vielleicht", "nähmlich": "nämlich", "wiederspruch": "Widerspruch"
         ],
         .french: [

@@ -10,8 +10,10 @@ public struct TextContext: Equatable, Sendable {
     public let previousWord: String?
     /// True when the current word (or the next word, if `currentWord` is empty) starts a sentence.
     public let isSentenceStart: Bool
+    /// True when the word goes on after the cursor: "im|possible".
+    public let isInsideWord: Bool
 
-    public init(textBeforeCursor: String?) {
+    public init(textBeforeCursor: String?, textAfterCursor: String? = nil) {
         let text = textBeforeCursor ?? ""
         var start = text.endIndex
         while start > text.startIndex {
@@ -32,10 +34,17 @@ public struct TextContext: Equatable, Sendable {
         self.textBeforeWord = String(text[..<start])
         self.previousWord = TextContext.lastWord(in: textBeforeWord)
         self.isSentenceStart = TextContext.endsSentence(textBeforeWord)
+        self.isInsideWord = !word.isEmpty && TextContext.continuesWord(textAfterCursor ?? "")
     }
 
     public static func isWordCharacter(_ c: Character) -> Bool {
         c.isLetter || c.isNumber || c == "'" || c == "’" || c == "-"
+    }
+
+    /// A letter or digit, or an apostrophe or hyphen with a letter behind it (a lone ' is a closing quote).
+    static func continuesWord(_ text: String) -> Bool {
+        guard let first = text.first, isWordCharacter(first) else { return false }
+        return first.isLetter || first.isNumber || text.dropFirst().first?.isLetter == true
     }
 
     static let sentenceTerminators: Set<Character> = [".", "!", "?", "…", "¡", "¿"]
