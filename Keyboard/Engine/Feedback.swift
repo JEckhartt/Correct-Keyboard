@@ -7,7 +7,7 @@ import KeyboardCore
 ///   They also follow the system switch Settings › Sounds & Haptics › System Haptics.
 /// - The click sound does NOT need Full Access; it follows the system "Keyboard Clicks" switch.
 final class Feedback {
-    enum Tap: Equatable {
+    enum Tap: CaseIterable {
         /// Letters and space.
         case key
         /// Backspace, shift, return and other function keys.
@@ -27,25 +27,28 @@ final class Feedback {
     var playHaptic: ((Tap, HapticStrength) -> Void)?
     var playClick: (() -> Void)?
 
-    private var keyGenerator = UIImpactFeedbackGenerator(style: .medium)
-    private var functionGenerator = UIImpactFeedbackGenerator(style: .medium)
-    private let tickGenerator = UIImpactFeedbackGenerator(style: .rigid)
+    private var generators: [Tap: UIImpactFeedbackGenerator] = [:]
 
     init() {
         makeGenerators()
     }
 
+    /// Which tap belongs to which strength.
+    static func impact(for tap: Tap, strength: HapticStrength) -> (style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat) {
+        switch (tap, strength) {
+        case (.key, .light): return (.light, 1)
+        case (.key, .medium): return (.medium, 1)
+        case (.key, .strong): return (.heavy, 1)
+        case (.function, .light): return (.medium, 1)
+        case (.function, .medium): return (.rigid, 1)
+        case (.function, .strong): return (.heavy, 1)
+        case (.tick, _): return (.rigid, 1)
+        }
+    }
+
     private func makeGenerators() {
-        switch strength {
-        case .light:
-            keyGenerator = UIImpactFeedbackGenerator(style: .light)
-            functionGenerator = UIImpactFeedbackGenerator(style: .medium)
-        case .medium:
-            keyGenerator = UIImpactFeedbackGenerator(style: .medium)
-            functionGenerator = UIImpactFeedbackGenerator(style: .rigid)
-        case .strong:
-            keyGenerator = UIImpactFeedbackGenerator(style: .heavy)
-            functionGenerator = UIImpactFeedbackGenerator(style: .heavy)
+        for tap in Tap.allCases {
+            generators[tap] = UIImpactFeedbackGenerator(style: Self.impact(for: tap, strength: strength).style)
         }
         prepare()
     }
@@ -54,9 +57,7 @@ final class Feedback {
 
     func prepare() {
         guard hapticsPossible else { return }
-        keyGenerator.prepare()
-        functionGenerator.prepare()
-        tickGenerator.prepare()
+        generators.values.forEach { $0.prepare() }
     }
 
     func keyDown(_ action: KeyAction) {
@@ -81,13 +82,8 @@ final class Feedback {
     private func haptic(_ tap: Tap) {
         guard hapticsPossible else { return }
         if let playHaptic { return playHaptic(tap, strength) }
-        let generator: UIImpactFeedbackGenerator
-        switch tap {
-        case .key: generator = keyGenerator
-        case .function: generator = functionGenerator
-        case .tick: generator = tickGenerator
-        }
-        generator.impactOccurred(intensity: 1.0)
+        guard let generator = generators[tap] else { return }
+        generator.impactOccurred(intensity: Self.impact(for: tap, strength: strength).intensity)
         // Keeps the Taptic Engine awake so the next key taps back without delay.
         generator.prepare()
     }

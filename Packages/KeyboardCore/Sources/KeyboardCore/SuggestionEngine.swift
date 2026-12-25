@@ -137,7 +137,7 @@ public final class SuggestionEngine {
         // Most likely word goes in the middle, like every other state of the bar.
         let order = [1, 0, 2]
         for (i, w) in words.prefix(3).enumerated() {
-            slots[order[i]] = Suggestion(text: w, kind: .prediction, isPrimary: order[i] == 1)
+            slots[order[i]] = Suggestion(text: w, kind: .prediction)
         }
         return SuggestionResult(slots: slots, autocorrection: nil)
     }

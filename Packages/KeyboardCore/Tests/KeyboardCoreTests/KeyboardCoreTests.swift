@@ -138,6 +138,13 @@ final class SuggestionEngineTests: XCTestCase {
         XCTAssertEqual(result.slots[1]?.text, "morgen")
     }
 
+    /// Primary means "space puts this down". Space never inserts a predicted next word.
+    func testPredictionsAreNotMarkedAsWhatSpaceCommits() {
+        let result = makeEngine().suggestions(for: TextContext(textBeforeCursor: ""), language: .dutch, autocorrect: true)
+        XCTAssertEqual(result.slots[1]?.text, "Ik")
+        XCTAssertFalse(result.slots.contains { $0?.isPrimary == true })
+    }
+
     func testSentenceStartPredictionsAreCapitalised() {
         let result = makeEngine().suggestions(for: TextContext(textBeforeCursor: ""), language: .dutch, autocorrect: true)
         XCTAssertEqual(result.slots[1]?.text, "Ik")
@@ -354,6 +361,28 @@ final class LexiconTests: XCTestCase {
         XCTAssertEqual(keyboard.stamps, stamps)
     }
 
+    /// An update adds a new setting: its default must not pass for a change the user just made.
+    func testNewlyAddedSettingDoesNotOverwriteTheUsersChoice() {
+        let file = SettingsFile(container: tempContainer())
+        let app = freshSettings("app")
+        let keyboard = freshSettings("kb")
+        // Both sides synced before the update, when hapticStrength did not exist yet.
+        for side in [app, keyboard] {
+            side.sync(with: file)
+            var baseline = side.defaults.dictionary(forKey: "syncBaseline")!
+            baseline[KeyboardSettings.Key.hapticStrength] = nil
+            side.defaults.set(baseline, forKey: "syncBaseline")
+        }
+        app.sync(with: file)
+        app.hapticStrength = .strong
+        app.sync(with: file)
+        Thread.sleep(forTimeInterval: 0.01)
+        keyboard.sync(with: file)                  // the updated keyboard opens for the first time
+        app.sync(with: file)
+        XCTAssertEqual(keyboard.hapticStrength, .strong)
+        XCTAssertEqual(app.hapticStrength, .strong)
+    }
+
     /// App and keyboard signed with different group lists: writing to every reachable group still meets.
     func testSyncAcrossSeveralGroups() {
         let shared = tempContainer()
@@ -410,5 +439,33 @@ final class LexiconTests: XCTestCase {
         s.languages = [.dutch, .english, .french]
         XCTAssertEqual(s.language(after: .french), .dutch)
         XCTAssertEqual(s.language(after: .dutch, forward: false), .french)
+    }
+}
+
+final class KeyPreviewTests: XCTestCase {
+    private let bounds = CGRect(x: 0, y: 0, width: 390, height: 217)
+
+    func testSitsRightAboveTheKeyAndIsWider() throws {
+        let key = CGRect(x: 180, y: 115, width: 36, height: 47)
+        let frame = try XCTUnwrap(KeyPreview.frame(above: key, in: bounds, top: -30))
+        XCTAssertLessThanOrEqual(frame.maxY, key.minY)
+        XCTAssertEqual(frame.midX, key.midX, accuracy: 0.01)
+        XCTAssertGreaterThan(frame.width, key.width)
+    }
+
+    func testStaysInsideTheKeyboardAtTheEdges() throws {
+        for x in [CGFloat(2), 352] {
+            let frame = try XCTUnwrap(KeyPreview.frame(above: CGRect(x: x, y: 62, width: 36, height: 47), in: bounds, top: -30))
+            XCTAssertGreaterThanOrEqual(frame.minX, 0)
+            XCTAssertLessThanOrEqual(frame.maxX, bounds.maxX)
+        }
+    }
+
+    /// iOS clips everything above the keyboard's own top edge.
+    func testTopRowUsesTheSuggestionStripAndNothingAboveIt() throws {
+        let topKey = CGRect(x: 100, y: 6, width: 36, height: 47)
+        let frame = try XCTUnwrap(KeyPreview.frame(above: topKey, in: bounds, top: -30))
+        XCTAssertGreaterThanOrEqual(frame.minY, -30)
+        XCTAssertNil(KeyPreview.frame(above: topKey, in: bounds, top: 0), "No room without the strip")
     }
 }

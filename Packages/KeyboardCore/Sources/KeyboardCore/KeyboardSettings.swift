@@ -67,8 +67,7 @@ public final class KeyboardSettings {
     public func noteChanges(now: Double = Date().timeIntervalSince1970) {
         var stamps = self.stamps
         var baseline = defaults.dictionary(forKey: Key.baseline) ?? [:]
-        let firstRun = baseline.isEmpty
-        if firstRun, stamps.isEmpty {
+        if baseline.isEmpty, stamps.isEmpty {
             // Coming from the version with one timestamp for everything.
             let legacy = defaults.double(forKey: Key.modifiedAt)
             if legacy > 0 {
@@ -77,7 +76,9 @@ public final class KeyboardSettings {
         }
         for key in Key.synced {
             guard let value = defaults.object(forKey: key) else { continue }
-            if !firstRun, !Self.same(baseline[key], value) { stamps[key] = now }
+            // A key we never saw before (first run, or a setting added by an update) is only recorded:
+            // stamping its default would let it overwrite a choice made on the other side.
+            if let seen = baseline[key], !Self.same(seen, value) { stamps[key] = now }
             baseline[key] = value
         }
         defaults.set(stamps, forKey: Key.stamps)

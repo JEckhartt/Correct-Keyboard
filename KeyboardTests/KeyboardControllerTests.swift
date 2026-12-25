@@ -28,6 +28,14 @@ final class MockProxy: NSObject, UITextDocumentProxy {
     var returnKeyType: UIReturnKeyType = .default
 }
 
+/// A finger at a fixed spot.
+final class FakeTouch: UITouch {
+    var point: CGPoint
+    init(_ point: CGPoint) { self.point = point; super.init() }
+    override func location(in view: UIView?) -> CGPoint { point }
+    override var timestamp: TimeInterval { 0 }
+}
+
 /// Drives the real keyboard controller: types, flips settings in its panel, and syncs with
 /// an "app" through a settings file, exactly as on a phone (minus the phone).
 final class KeyboardControllerTests: XCTestCase {
@@ -315,13 +323,14 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(played.haptics().map { $0.1 }, [.medium, .medium])
     }
 
-    func testNoHapticsWithoutFullAccessButClicksStillWork() {
+    /// Apple: playing audio, "including keyboard clicks using the playInputClick method", needs open access.
+    func testNoHapticsAndNoClicksWithoutFullAccess() {
         preset { $0.sounds = true }
         let vc = makeKeyboard(fullAccess: false)
         let played = recordFeedback(vc)
         vc.keysView(vc.testKeysView, keyDown: .character("a"))
         XCTAssertTrue(played.haptics().isEmpty)
-        XCTAssertEqual(played.clicks(), 1, "The click sound does not need Full Access")
+        XCTAssertEqual(played.clicks(), 0)
     }
 
     func testHapticsOffSetting() {
@@ -358,6 +367,15 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(played.haptics().count, 1)
     }
 
+    /// Dragging the cursor plays one tick per step: louder than the keys would feel like a rattle.
+    func testTicksAreSofterThanKeysAtEveryStrength() {
+        let weight: [UIImpactFeedbackGenerator.FeedbackStyle: CGFloat] = [.soft: 1, .light: 1, .medium: 2, .rigid: 2, .heavy: 3]
+        for strength in HapticStrength.allCases {
+            let tick = Feedback.impact(for: .tick, strength: strength), key = Feedback.impact(for: .key, strength: strength)
+            XCTAssertLessThan(weight[tick.style]! * tick.intensity, weight[key.style]! * key.intensity, "\(strength)")
+        }
+    }
+
     func testHapticStrengthFromTheApp() {
         let vc = makeKeyboard(fullAccess: true)
         let app = KeyboardSettings(defaults: UserDefaults(suiteName: "app-\(UUID().uuidString)")!)
@@ -368,6 +386,96 @@ final class KeyboardControllerTests: XCTestCase {
         let played = recordFeedback(vc)
         vc.keysView(vc.testKeysView, keyDown: .space)
         XCTAssertEqual(played.haptics().first?.1, .light)
+    }
+
+    // MARK: Look and touch
+
+    private func alpha(_ color: UIColor?) -> CGFloat {
+        var a: CGFloat = 0
+        color?.getRed(nil, green: nil, blue: nil, alpha: &a)
+        return a
+    }
+
+    private func keyView(_ letter: String, in vc: KeyboardViewController) throws -> KeyView {
+        try XCTUnwrap(views(KeyView.self, in: vc.testKeysView).first { $0.spec.action == .character(letter) })
+    }
+
+    private func preview(in vc: KeyboardViewController) -> UIView? {
+        views(UIView.self, in: vc.view).first { $0.accessibilityIdentifier == "keyPreview" && !$0.isHidden }
+    }
+
+    /// An opaque background showed as a slab on top of iOS's own rounded keyboard area. But iOS drops
+    /// touches on fully transparent spots, and the gaps between keys must keep working.
+    func testBackgroundShowsIOSButStillCatchesTouches() {
+        let vc = makeKeyboard()
+        XCTAssertLessThan(alpha(vc.view.backgroundColor), 0.02)
+        XCTAssertGreaterThan(alpha(vc.view.backgroundColor), 0)
+    }
+
+    func testPressedLetterShowsAboveTheFinger() throws {
+        let vc = makeKeyboard()
+        let key = try keyView("g", in: vc)
+        let touch = FakeTouch(CGPoint(x: key.frame.midX, y: key.frame.midY))
+        XCTAssertNil(preview(in: vc))
+
+        vc.testKeysView.touchesBegan([touch], with: nil)
+        let shown = try XCTUnwrap(preview(in: vc), "No preview while the key is down")
+        XCTAssertEqual(views(UILabel.self, in: shown).first?.text, "G", "Shift is on at the start of a sentence")
+        XCTAssertLessThanOrEqual(shown.convert(shown.bounds, to: vc.testKeysView).maxY, key.frame.minY)
+
+        vc.testKeysView.touchesEnded([touch], with: nil)
+        let gone = expectation(description: "preview disappears")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { gone.fulfill() }
+        wait(for: [gone], timeout: 2)
+        XCTAssertNil(preview(in: vc))
+        XCTAssertEqual(proxy.text, "G")
+    }
+
+    func testPreviewFollowsTheFingerToTheNextKey() throws {
+        let vc = makeKeyboard()
+        let g = try keyView("g", in: vc), h = try keyView("h", in: vc)
+        let touch = FakeTouch(CGPoint(x: g.frame.midX, y: g.frame.midY))
+        vc.testKeysView.touchesBegan([touch], with: nil)
+        touch.point = CGPoint(x: h.frame.midX, y: h.frame.midY)
+        vc.testKeysView.touchesMoved([touch], with: nil)
+        XCTAssertEqual(preview(in: vc).flatMap { views(UILabel.self, in: $0).first?.text }, "H")
+        vc.testKeysView.touchesCancelled([touch], with: nil)
+        XCTAssertNil(preview(in: vc))
+    }
+
+    /// The strip is only 30 pt high, so every point of it has to count.
+    func testSuggestionsCanBeHitOverTheFullHeightOfTheStrip() throws {
+        let vc = makeKeyboard()
+        let strip = try XCTUnwrap(views(SuggestionStripView.self, in: vc.view).first)
+        XCTAssertEqual(strip.bounds.height, 30)
+        for y in [CGFloat(1), 29] {
+            XCTAssertTrue(strip.hitTest(CGPoint(x: strip.bounds.midX, y: y), with: nil) is UIButton, "Dead zone at y = \(y)")
+        }
+    }
+
+    func testEveryKeyIsUsableWithVoiceOver() throws {
+        let vc = makeKeyboard()
+        let keys = views(KeyView.self, in: vc.testKeysView)
+        XCTAssertFalse(keys.isEmpty)
+        for key in keys {
+            XCTAssertTrue(key.isAccessibilityElement, "\(key.spec.action) is invisible to VoiceOver")
+            XCTAssertFalse((key.accessibilityLabel ?? "").isEmpty, "\(key.spec.action) has no name")
+            XCTAssertTrue(key.accessibilityTraits.contains(.keyboardKey))
+        }
+        XCTAssertTrue(try keyView("a", in: vc).accessibilityActivate())
+        XCTAssertEqual(proxy.text, "A")
+    }
+
+    func testCurrentEmojiCategoryIsHighlighted() throws {
+        let vc = makeKeyboard()
+        vc.keysView(vc.testKeysView, didTrigger: .emoji)
+        let panel = try XCTUnwrap(views(EmojiPanelView.self, in: vc.view).first)
+        vc.view.layoutIfNeeded()
+        let categories = views(UIButton.self, in: panel).filter { $0.accessibilityIdentifier?.hasPrefix("category") == true }
+        XCTAssertGreaterThan(categories.count, 3)
+        XCTAssertEqual(categories.filter(\.isSelected).count, 1)
+        categories[2].sendActions(for: .touchUpInside)
+        XCTAssertEqual(categories.firstIndex(where: \.isSelected), 2)
     }
 
     // MARK: Sync with the app
