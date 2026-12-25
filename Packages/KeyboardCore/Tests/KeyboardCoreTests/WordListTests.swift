@@ -13,7 +13,7 @@ enum Shipped {
     final class Spell: SpellProvider {
         var glued: Set<String> = ["weekent", "burgermeester", "thuiswerkdag"]
         func isKnown(_ word: String, language: KeyboardLanguage) -> Bool {
-            language == .dutch ? glued.contains(word.lowercased()) : Shipped.lists[language]!.entry(word.lowercased()) != nil
+            language == .dutch ? glued.contains(word.lowercased()) : Shipped.lists[language]!.entry(word.lowercased()) != nil && word != "amsterdam"
         }
         func guesses(for word: String, language: KeyboardLanguage) -> [String] { [] }
         func completions(for prefix: String, language: KeyboardLanguage) -> [String] { [] }
@@ -64,6 +64,15 @@ final class WordListTests: XCTestCase {
             XCTAssertNil(engine.autocorrection(for: word, language: .dutch), word)
         }
         XCTAssertNil(engine.autocorrection(for: "Fadil", language: .dutch, startsSentence: false))
+        // Someone's name is not a misspelling of a slightly more common name.
+        for start in [true, false] {
+            for name in ["Eckhartt", "Janssens", "Sanne", "Meijer"] {
+                XCTAssertNil(engine.autocorrection(for: name, language: .dutch, startsSentence: start), name)
+            }
+        }
+        // An English word, not the city.
+        XCTAssertNil(engine.autocorrection(for: "nice", language: .dutch))
+        XCTAssertEqual(engine.autocorrection(for: "amsterdam", language: .dutch), "Amsterdam")
     }
 
     /// The keyboard on English, the user typing Dutch.
@@ -72,6 +81,7 @@ final class WordListTests: XCTestCase {
         for word in "ik ga morgen met de trein naar mijn moeder en dan eten we samen want zij wordt zestig jaar en dat vinden wij heel leuk".split(separator: " ") {
             XCTAssertNil(engine.autocorrection(for: String(word), language: .english), String(word))
         }
+        for slang in ["oke", "joh"] { XCTAssertNil(engine.autocorrection(for: slang, language: .english), slang) }
     }
 
     func testGuessesTheLanguage() {

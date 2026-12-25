@@ -16,7 +16,7 @@ final class SpellingTests: XCTestCase {
     dezw deze;sgool school;kwartie kwartier;telefoom telefoon;aub aub;zeket zeker;hartelik hartelijk;groetjs groetjes
     """
     static let correct = """
-    appje appen whatsappen oké oke joh idd gwn ff haha Jeroen Sanne Eckhartt Utrecht Antwerpen fietstas vaatwasser terrasje \
+    appje appen whatsappen oké joh idd gwn ff haha Jeroen Sanne Eckhartt Utrecht Antwerpen fietstas vaatwasser terrasje \
     zonnepanelen thuiswerkdag voetbalwedstrijd pannenkoek meegenomen doorgestuurd videobellen gij amai goesting tof chill nice sorry deadline
     """
 

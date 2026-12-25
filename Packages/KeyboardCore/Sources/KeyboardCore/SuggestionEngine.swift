@@ -191,8 +191,9 @@ public final class SuggestionEngine {
         if let entry { meant = entry.level }
         if iosKnows { meant = max(meant ?? 0, 6) }
         for other in languages where other != language {
-            guard let foreign = lists[other]?.entry(ignoringCapital: word), foreign.verified || spell.isKnown(word, language: other) else { continue }
-            meant = max(meant ?? 0, foreign.level - 10)
+            guard let list = lists[other], let foreign = list.entry(ignoringCapital: word), foreign.correction == nil,
+                  list.isDictionary || spell.isKnown(word, language: other) else { continue }
+            meant = max(meant ?? 0, foreign.level - 4)
         }
 
         let isName = !startsSentence && language != .german && word.first?.isUppercase == true
@@ -214,6 +215,8 @@ public final class SuggestionEngine {
         // A capital at the start of a sentence can hide a name: be stricter.
         if startsSentence, word.first?.isUppercase == true { limit *= 0.8 }
         guard best.cost <= limit, best.level >= (word.count >= 7 ? 10 : 14) else { return nil }
+        // Surnames differ by a letter ("Eckhartt", "Eckhardt"): only fix towards names everybody knows.
+        if word.first?.isUppercase == true, best.word.first?.isUppercase == true, best.level < 20 { return nil }
         // Never take an accent away: "Eén" is right.
         guard best.cost > 0.11 || SuggestionEngine.accents(best.word) >= SuggestionEngine.accents(word) else { return nil }
 
@@ -221,7 +224,8 @@ public final class SuggestionEngine {
             // "mischien" is common too, but "misschien" is that much more common that it's a mistake.
             // Forgotten accents ("ideeen") are always one.
             let gap = best.level - meant
-            let isMisspelling = best.cost <= 0.11 || best.cost <= 0.6 && word.count >= 6 && gap >= 7 || best.cost <= 1.05 && word.count >= 8 && gap >= 13
+            let onlyCapital = best.word.lowercased() == word.lowercased()
+            let isMisspelling = best.cost <= 0.11 && !onlyCapital || best.cost <= 0.6 && word.count >= 6 && gap >= 7 || best.cost <= 1.05 && word.count >= 8 && gap >= 13
             if !isMisspelling, best.total + SuggestionEngine.benefitOfTheDoubt > -SuggestionEngine.commonness * Double(meant) { return nil }
         }
 
