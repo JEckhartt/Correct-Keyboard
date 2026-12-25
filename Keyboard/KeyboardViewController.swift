@@ -48,6 +48,17 @@ final class KeyboardViewController: UIInputViewController {
     /// After undoing a correction, the restored word must not be corrected again.
     private var suppressAutocorrectOnce = false
     private var currentResult = SuggestionResult.empty
+    /// What the last suggestions were computed for. iOS reports our own typing back to us, and
+    /// asking the spell checker the same thing twice per letter is wasted time.
+    private struct SuggestionInput: Equatable {
+        let before: String?, after: String?
+        let language: KeyboardLanguage
+        let autocorrect: Bool
+    }
+    private var suggestionInput: SuggestionInput?
+    private var suggestionCache = SuggestionResult.empty
+    /// To notice moving to another kind of field while the keyboard stays open.
+    private var lastKeyboardType: UIKeyboardType?
     private var wordsSinceSave = 0
 
     private static let seenResetTokenKey = "seenLexiconResetToken"
@@ -146,12 +157,20 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         loadSettings()
         page = startingPage()
+        lastKeyboardType = proxy.keyboardType
         shift = .off
         showEmoji(false)
         showSettings(false)
         rebuild()
         refresh()
         feedback.prepare()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // iOS holds back touches near the screen edges in case they become a system gesture,
+        // which makes the outer keys feel sluggish.
+        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -173,13 +192,17 @@ final class KeyboardViewController: UIInputViewController {
         super.textDidChange(textInput)
         // The keyboard can stay loaded across apps; pick up changes made in the app now and then.
         if CACurrentMediaTime() - lastSync > 2 { loadSettings() }
+        if proxy.keyboardType != lastKeyboardType {
+            lastKeyboardType = proxy.keyboardType
+            page = startingPage()
+        }
         rebuild()
         refresh()
     }
 
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
-        lastAutocorrection = nil
+        // lastAutocorrection stays: this may be our own typing. Backspace checks the text itself.
         refresh()
     }
 
@@ -217,6 +240,7 @@ final class KeyboardViewController: UIInputViewController {
         let token = settings.resetLexiconToken
         if token != settings.defaults.integer(forKey: Self.seenResetTokenKey) {
             lexicon.reset()
+            suggestionInput = nil
             settings.defaults.set(token, forKey: Self.seenResetTokenKey)
         }
         stripHeightConstraint?.constant = stripIsVisible ? SuggestionStripView.compactHeight : 0
@@ -257,7 +281,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func rebuild() {
         theme = currentTheme()
-        view.backgroundColor = theme.background
+        view.backgroundColor = Theme.seeThrough
         strip.apply(theme: theme)
         emojiPanel.apply(theme: theme)
         let layout = LayoutBuilder.build(language: language,
@@ -322,10 +346,15 @@ final class KeyboardViewController: UIInputViewController {
     private func refreshSuggestions() {
         var result = SuggestionResult.empty
         if suggestionsActive || (!stripIsVisible && autocorrectActive) {
-            let context = TextContext(textBeforeCursor: proxy.documentContextBeforeInput)
-            result = engine.suggestions(for: context,
+            let input = SuggestionInput(before: proxy.documentContextBeforeInput,
+                                        after: proxy.documentContextAfterInput,
                                         language: language,
                                         autocorrect: autocorrectActive && !suppressAutocorrectOnce)
+            if input != suggestionInput {
+                suggestionCache = engine.suggestions(for: cursorContext, language: language, autocorrect: input.autocorrect)
+                suggestionInput = input
+            }
+            result = suggestionCache
         }
         if let fix = pendingGrammarFix {
             result.slots[1] = Suggestion(text: fix.replacement, kind: .grammar(fix), isPrimary: true)
@@ -342,6 +371,12 @@ final class KeyboardViewController: UIInputViewController {
             grammarPill.isHidden = true
         }
     }
+
+    private var cursorContext: TextContext {
+        TextContext(textBeforeCursor: proxy.documentContextBeforeInput, textAfterCursor: proxy.documentContextAfterInput)
+    }
+
+    private var hasSelection: Bool { proxy.selectedText?.isEmpty == false }
 
     private func updateAutoShift() {
         guard page == .letters, shift != .locked else { return }
@@ -402,13 +437,26 @@ final class KeyboardViewController: UIInputViewController {
     /// French typography: narrow no-break space before ? ! : ;
     private func punctuation(_ mark: String) -> String {
         guard language.spacesBeforeHighPunctuation, "?!:;".contains(mark),
-              let previous = proxy.documentContextBeforeInput?.last, previous.isLetter || previous.isNumber else { return mark }
+              proxy.keyboardType != .URL, proxy.keyboardType != .emailAddress,
+              let before = proxy.documentContextBeforeInput, let previous = before.last,
+              previous.isLetter || previous.isNumber else { return mark }
+        // "12:30" and "https:" are not sentences.
+        if mark == ":", previous.isNumber || ["http", "https", "mailto"].contains(TextContext(textBeforeCursor: before).currentWord.lowercased()) {
+            return mark
+        }
         return "\u{202F}" + mark
     }
 
     /// Ends the current word with `separator`, autocorrecting and grammar-checking it.
     private func finishWord(separator: String) {
-        let context = TextContext(textBeforeCursor: proxy.documentContextBeforeInput)
+        let context = cursorContext
+        // Splitting an existing word, or replacing a selection: there is no finished word to judge.
+        guard !context.isInsideWord, !hasSelection else {
+            lastAutocorrection = nil
+            suppressAutocorrectOnce = false
+            proxy.insertText(separator)
+            return
+        }
         let word = context.currentWord
         var finalWord = word
 
@@ -438,14 +486,14 @@ final class KeyboardViewController: UIInputViewController {
         lexicon.record(word: word, previous: previous)
         wordsSinceSave += 1
         if wordsSinceSave >= 25 {
-            lexicon.save()
+            lexicon.saveInBackground()
             wordsSinceSave = 0
         }
     }
 
     private func checkGrammar(_ text: String, separator: String) {
         guard grammarActive, let fix = grammar.check(text, language: language) else { return }
-        if fix.autoApply || settings.grammarAutoApply {
+        if fix.autoApply || (settings.grammarAutoApply && !fix.onlySuggest) {
             apply(fix, separator: separator)
         } else {
             pendingGrammarFix = fix
@@ -503,7 +551,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handleBackspace() {
         clearPendingGrammar()
-        if let last = lastAutocorrection,
+        if let last = lastAutocorrection, !hasSelection,
            let before = proxy.documentContextBeforeInput,
            before.hasSuffix(last.replacement + last.separator) {
             // Undo the correction: the user meant what they typed.
@@ -623,7 +671,9 @@ extension KeyboardViewController: KeysViewDelegate {
     }
 
     func keysView(_ view: KeysView, moveCursorBy offset: Int) {
-        proxy.adjustTextPosition(byCharacterOffset: offset)
+        proxy.adjustTextPosition(byCharacterOffset: CursorStep.utf16Offset(steps: offset,
+                                                                           before: proxy.documentContextBeforeInput,
+                                                                           after: proxy.documentContextAfterInput))
         feedback.tick()
         lastAutocorrection = nil
         refresh()
@@ -648,7 +698,7 @@ extension KeyboardViewController: KeysViewDelegate {
 extension KeyboardViewController: SuggestionStripDelegate {
     func suggestionStrip(_ strip: SuggestionStripView, didSelect suggestion: Suggestion) {
         feedback.tick()
-        let context = TextContext(textBeforeCursor: proxy.documentContextBeforeInput)
+        let context = cursorContext
 
         switch suggestion.kind {
         case .grammar(let fix):
@@ -660,29 +710,40 @@ extension KeyboardViewController: SuggestionStripDelegate {
             if !engine.isKnown(context.currentWord, language: language) {
                 lexicon.learn(context.currentWord)
             }
-            proxy.insertText(" ")
+            addSpaceAfterSuggestion()
             learn(context.currentWord, after: context.previousWord)
-            spaceWasAutoInserted = true
             lastAutocorrection = nil
         case .autocorrection, .completion:
             replaceCurrentWord(context.currentWord, with: suggestion.text)
-            proxy.insertText(" ")
+            addSpaceAfterSuggestion()
             learn(suggestion.text, after: context.previousWord)
-            spaceWasAutoInserted = true
             lastAutocorrection = nil
             checkGrammar(context.textBeforeWord + suggestion.text, separator: " ")
         case .prediction:
             if let last = proxy.documentContextBeforeInput?.last, !last.isWhitespace {
                 proxy.insertText(" ")
             }
-            proxy.insertText(suggestion.text + " ")
+            proxy.insertText(suggestion.text)
+            addSpaceAfterSuggestion()
             learn(suggestion.text, after: context.previousWord)
-            spaceWasAutoInserted = true
             lastAutocorrection = nil
         }
         suppressAutocorrectOnce = false
         if shift == .once { shift = .off }
         refresh()
+    }
+}
+
+private extension KeyboardViewController {
+    /// Steps over a space that is already there instead of adding a second one.
+    func addSpaceAfterSuggestion() {
+        if proxy.documentContextAfterInput?.first == " " {
+            proxy.adjustTextPosition(byCharacterOffset: 1)
+            spaceWasAutoInserted = false
+        } else {
+            proxy.insertText(" ")
+            spaceWasAutoInserted = true
+        }
     }
 }
 
@@ -746,7 +807,8 @@ struct KeyboardSyncStatus {
     var readable: [String] = []
     var appSeenAt: Double?
 
-    var connected: Bool { appSeenAt != nil }
+    /// Both ways. Without Full Access the keyboard can at most read what the app wrote.
+    var connected: Bool { fullAccess && appSeenAt != nil }
 }
 
 // MARK: - Read-only views for the simulator tests

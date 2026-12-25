@@ -39,6 +39,9 @@ final class KeysView: UIView {
     private var keyViews: [[KeyView]] = []
     private var touchFrames: [[CGRect]] = []
     private let accentPopup = AccentPopupView()
+    private let preview = KeyPreviewView()
+    /// The touch whose letter the preview shows: always the finger that landed last.
+    private weak var previewOwner: TouchInfo?
 
     private enum Mode { case normal, accent, trackpad, repeating }
 
@@ -46,6 +49,9 @@ final class KeysView: UIView {
         var row: Int
         var index: Int
         let start: CGPoint
+        /// Where the finger was when the accents popped up.
+        var accentStart: CGFloat = 0
+        var last: CGPoint
         let startTime: TimeInterval
         var mode: Mode = .normal
         var timer: Timer?
@@ -57,6 +63,7 @@ final class KeysView: UIView {
             self.row = row
             self.index = index
             self.start = start
+            self.last = start
             self.startTime = startTime
         }
     }
@@ -65,15 +72,21 @@ final class KeysView: UIView {
 
     // Tuning
     private let longPressDelay: TimeInterval = 0.38
+    /// Longer than the rest: a slow press must still type the plain letter.
+    private let accentDelay: TimeInterval = 0.5
     private let repeatDelay: TimeInterval = 0.45
     private let repeatInterval: TimeInterval = 0.08
     private let trackpadStep: CGFloat = 9
     private let swipeDistance: CGFloat = 55
+    /// Keeps the preview up just long enough to be seen on a quick tap.
+    private let previewLinger: TimeInterval = 0.07
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         accentPopup.isHidden = true
+        preview.isHidden = true
+        addSubview(preview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -81,7 +94,7 @@ final class KeysView: UIView {
     // MARK: - Configuration
 
     func update(layout newLayout: KeyboardLayout, theme newTheme: Theme) {
-        let themeChanged = newTheme.background != theme.background
+        let themeChanged = newTheme.key != theme.key
         theme = newTheme
         if newLayout != layout || keyViews.isEmpty {
             layout = newLayout
@@ -90,6 +103,7 @@ final class KeysView: UIView {
             keyViews = layout.rows.map { row in
                 row.keys.map { spec in
                     let view = KeyView(spec: spec, isNumberRow: row.isNumberRow)
+                    view.onActivate = { [weak self] in self?.activate(spec.action) }
                     addSubview(view)
                     return view
                 }
@@ -119,8 +133,7 @@ final class KeysView: UIView {
     private func configure(_ key: KeyView) {
         switch key.spec.action {
         case .character(let c):
-            let shifted = display.shift != .off && c.count == 1 && c.first!.isLetter
-            key.configure(theme: theme, title: shifted ? c.uppercased() : c, symbol: nil)
+            key.configure(theme: theme, title: shownText(c), symbol: nil)
         case .shift:
             let symbol: String
             switch display.shift {
@@ -150,6 +163,56 @@ final class KeysView: UIView {
             key.configure(theme: theme, title: nil, symbol: "face.smiling", hint: "⚙︎")
         case .globe:
             key.configure(theme: theme, title: nil, symbol: "globe")
+        }
+        describe(key)
+    }
+
+    /// What a character key shows and types right now.
+    private func shownText(_ c: String) -> String {
+        display.shift != .off && c.count == 1 && c.first!.isLetter ? c.uppercased() : c
+    }
+
+    // MARK: - VoiceOver
+
+    private func activate(_ action: KeyAction) {
+        delegate?.keysView(self, keyDown: action)
+        delegate?.keysView(self, didTrigger: action)
+    }
+
+    /// Names every key, and offers what sighted users reach by long press or swipe as actions.
+    private func describe(_ key: KeyView) {
+        key.accessibilityValue = nil
+        var actions: [(String, (KeysView) -> Void)] = []
+        switch key.spec.action {
+        case .character(let c):
+            key.accessibilityLabel = shownText(c)
+            actions = key.spec.alternates.map { alternate in
+                let text = shownText(alternate)
+                return (text, { $0.activate(.character(text)) })
+            }
+        case .shift:
+            key.accessibilityLabel = "Shift"
+            key.accessibilityValue = display.shift == .locked ? "caps lock" : (display.shift == .once ? "aan" : "uit")
+        case .backspace: key.accessibilityLabel = "Verwijder"
+        case .space:
+            key.accessibilityLabel = "Spatie"
+            key.accessibilityValue = display.spacePreview ?? display.spaceTitle
+            actions = [("Volgende taal", { $0.delegate?.keysView($0, switchLanguageForward: true) })]
+        case .returnKey: key.accessibilityLabel = display.returnTitle ?? "Enter"
+        case .page(.letters): key.accessibilityLabel = "Letters"
+        case .page(.numbers): key.accessibilityLabel = "Cijfers"
+        case .page(.symbols): key.accessibilityLabel = "Symbolen"
+        case .emoji:
+            key.accessibilityLabel = "Emoji"
+            actions = [("Instellingen van Correct", { $0.delegate?.keysViewOpenSettings($0) })]
+        case .globe: key.accessibilityLabel = "Volgend toetsenbord"
+        }
+        key.accessibilityCustomActions = actions.map { name, run in
+            UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                guard let self else { return false }
+                run(self)
+                return true
+            }
         }
     }
 
@@ -223,24 +286,14 @@ final class KeysView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let point = touch.location(in: self)
+            commitPendingKeys()
             guard let (row, index) = keyIndex(at: point) else { continue }
-
-            // Roll-over: a new finger lands before the previous one lifted. Commit the earlier key now
-            // so fast two-thumb typing never drops or reorders letters.
-            for (_, other) in touchInfo where other.mode == .normal && !other.committed {
-                let otherKey = keyViews[other.row][other.index]
-                if otherKey.spec.isCharacter {
-                    other.timer?.invalidate()
-                    other.committed = true
-                    otherKey.isPressed = false
-                    delegate?.keysView(self, didTrigger: otherKey.spec.action)
-                }
-            }
 
             let info = TouchInfo(row: row, index: index, start: point, startTime: touch.timestamp)
             touchInfo[touch] = info
             let key = keyViews[row][index]
             key.isPressed = true
+            showPreview(for: info)
             delegate?.keysView(self, keyDown: key.spec.action)
 
             switch key.spec.action {
@@ -269,7 +322,7 @@ final class KeysView: UIView {
                 info.committed = true
             case .character:
                 if !key.spec.alternates.isEmpty {
-                    info.timer = Timer.scheduledTimer(withTimeInterval: longPressDelay, repeats: false) { [weak self, weak info] _ in
+                    info.timer = Timer.scheduledTimer(withTimeInterval: accentDelay, repeats: false) { [weak self, weak info] _ in
                         guard let self, let info, info.mode == .normal, !info.committed else { return }
                         self.showAccents(for: info)
                     }
@@ -292,15 +345,38 @@ final class KeysView: UIView {
         }
     }
 
+    /// Roll-over: a new finger lands before the previous one lifted. Commit the earlier key now
+    /// so fast two-thumb typing never drops or reorders letters and spaces.
+    private func commitPendingKeys() {
+        let pending = touchInfo.values
+            .filter { $0.mode == .normal && !$0.committed }
+            .sorted { $0.startTime < $1.startTime }
+        for info in pending {
+            // An earlier commit may have switched the layout, which drops all touches.
+            guard touchInfo.values.contains(where: { $0 === info }) else { continue }
+            let key = keyViews[info.row][info.index]
+            // A space that is already sliding is a language swipe, not a space.
+            let isStillSpace = key.spec.action == .space && abs(info.last.x - info.start.x) < 20
+            guard key.spec.isCharacter || isStillSpace else { continue }
+            info.timer?.invalidate()
+            info.committed = true
+            key.isPressed = false
+            delegate?.keysView(self, didTrigger: key.spec.action)
+        }
+        // The new finger must be matched against the keys that are on screen now.
+        layoutIfNeeded()
+    }
+
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             guard let info = touchInfo[touch] else { continue }
             let point = touch.location(in: self)
+            info.last = point
             let startKey = keyViews[info.row][info.index]
 
             switch info.mode {
             case .accent:
-                accentPopup.select(atX: convert(point, to: accentPopup).x)
+                accentPopup.select(movedBy: point.x - info.accentStart)
             case .trackpad:
                 let steps = Int((point.x - info.trackX) / trackpadStep)
                 if steps != 0 {
@@ -326,8 +402,9 @@ final class KeysView: UIView {
                         info.index = index
                         let key = keyViews[row][index]
                         key.isPressed = true
+                        showPreview(for: info)
                         if !key.spec.alternates.isEmpty {
-                            info.timer = Timer.scheduledTimer(withTimeInterval: longPressDelay, repeats: false) { [weak self, weak info] _ in
+                            info.timer = Timer.scheduledTimer(withTimeInterval: accentDelay, repeats: false) { [weak self, weak info] _ in
                                 guard let self, let info, info.mode == .normal, !info.committed else { return }
                                 self.showAccents(for: info)
                             }
@@ -344,6 +421,7 @@ final class KeysView: UIView {
         for touch in touches {
             guard let info = touchInfo.removeValue(forKey: touch) else { continue }
             info.timer?.invalidate()
+            hidePreview(of: info, after: previewLinger)
             let key = keyViews[info.row][info.index]
             key.isPressed = false
             let point = touch.location(in: self)
@@ -379,6 +457,7 @@ final class KeysView: UIView {
         for touch in touches {
             guard let info = touchInfo.removeValue(forKey: touch) else { continue }
             info.timer?.invalidate()
+            hidePreview(of: info)
             keyViews[info.row][info.index].isPressed = false
             if info.mode == .trackpad { endTrackpad() }
         }
@@ -389,6 +468,38 @@ final class KeysView: UIView {
         touchInfo.values.forEach { $0.timer?.invalidate() }
         touchInfo.removeAll()
         accentPopup.isHidden = true
+        previewOwner = nil
+        preview.isHidden = true
+    }
+
+    // MARK: - Key preview
+
+    private func showPreview(for info: TouchInfo) {
+        let key = keyViews[info.row][info.index]
+        // An iPad key is bigger than the finger on it.
+        guard traitCollection.userInterfaceIdiom != .pad, case .character(let c) = key.spec.action,
+              let place = KeyPreview.frame(above: key.frame, in: bounds, top: -frame.minY) else {
+            previewOwner = nil
+            preview.isHidden = true
+            return
+        }
+        previewOwner = info
+        preview.show(shownText(c), theme: theme, frame: place)
+        bringSubviewToFront(preview)
+    }
+
+    private func hidePreview(of info: TouchInfo, after delay: TimeInterval = 0) {
+        guard previewOwner === info else { return }
+        previewOwner = nil
+        guard delay > 0 else {
+            preview.isHidden = true
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            // Another finger may have taken over the preview by now.
+            guard let self, self.previewOwner == nil else { return }
+            self.preview.isHidden = true
+        }
     }
 
     // MARK: - Accents and trackpad
@@ -398,12 +509,14 @@ final class KeysView: UIView {
         guard case .character(let base) = key.spec.action else { return }
         let upper = display.shift != .off
         let options = ([base] + key.spec.alternates).map { upper ? $0.uppercased() : $0 }
+        info.accentStart = info.last.x
         info.mode = .accent
+        hidePreview(of: info)
         key.isPressed = false
-        accentPopup.show(options: options, theme: theme, anchor: key.frame, in: bounds)
+        // The suggestion strip above the keys is free to cover.
+        let room = CGRect(x: bounds.minX, y: -frame.minY, width: bounds.width, height: bounds.height + frame.minY)
+        accentPopup.show(options: options, theme: theme, anchor: key.frame, in: room)
         bringSubviewToFront(accentPopup)
-        // Start on the first alternate, like most people expect after a long press.
-        accentPopup.selectIndex(options.count > 1 ? 1 : 0)
     }
 
     private func beginTrackpad(_ info: TouchInfo) {
@@ -426,23 +539,61 @@ final class KeysView: UIView {
     }
 }
 
-/// Row of alternates shown after a long press, kept inside the keyboard's bounds.
+/// The letter under your finger, shown above it.
+final class KeyPreviewView: UIView {
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        accessibilityIdentifier = "keyPreview"
+        layer.cornerRadius = 10
+        layer.cornerCurve = .continuous
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.3
+        layer.shadowRadius = 5
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        label.textAlignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ text: String, theme: Theme, frame newFrame: CGRect) {
+        frame = newFrame
+        backgroundColor = theme.accent
+        label.text = text
+        label.textColor = theme.onAccent
+        label.font = Theme.roundedFont(size: min(32, newFrame.height * 0.72), weight: .medium)
+        label.frame = bounds
+        isHidden = false
+    }
+}
+
+/// Row of alternates shown after a long press, kept inside the keyboard's bounds. It starts on the
+/// plain letter, above the finger; the accents open towards the middle of the screen.
 final class AccentPopupView: UIView {
     private var labels: [UILabel] = []
     private(set) var options: [String] = []
     private var selected = 0
+    private var startIndex = 0
+    private var cell: CGFloat = 34
     private var theme: Theme = .light
 
     var selectedOption: String? { options.indices.contains(selected) ? options[selected] : nil }
 
-    func show(options: [String], theme: Theme, anchor: CGRect, in container: CGRect) {
-        self.options = options
+    func show(options plainFirst: [String], theme: Theme, anchor: CGRect, in container: CGRect) {
+        let opensLeft = anchor.midX > container.midX
+        options = opensLeft ? plainFirst.reversed() : plainFirst
+        startIndex = opensLeft ? options.count - 1 : 0
         self.theme = theme
         labels.forEach { $0.removeFromSuperview() }
-        let cell = max(anchor.width, 34)
+        cell = max(anchor.width, 34)
         let width = cell * CGFloat(options.count) + 8
         let height = anchor.height + 8
-        var x = anchor.midX - width / 2
+        // Puts the plain letter right above its key.
+        var x = anchor.midX - 4 - cell * (CGFloat(startIndex) + 0.5)
         x = min(max(x, container.minX + 2), container.maxX - width - 2)
         let y = max(container.minY + 1, anchor.minY - height - 2)
         frame = CGRect(x: x, y: y, width: width, height: height)
@@ -467,9 +618,10 @@ final class AccentPopupView: UIView {
             return label
         }
         isHidden = false
+        selectIndex(startIndex)
     }
 
-    func selectIndex(_ index: Int) {
+    private func selectIndex(_ index: Int) {
         selected = max(0, min(index, options.count - 1))
         for (i, label) in labels.enumerated() {
             let on = i == selected
@@ -478,8 +630,8 @@ final class AccentPopupView: UIView {
         }
     }
 
-    func select(atX x: CGFloat) {
-        guard let first = labels.first else { return }
-        selectIndex(Int(floor((x - first.frame.minX) / first.frame.width)))
+    /// Counts from where the finger was, so a slight tremble doesn't pick a neighbour.
+    func select(movedBy dx: CGFloat) {
+        selectIndex(startIndex + Int((dx / cell).rounded()))
     }
 }

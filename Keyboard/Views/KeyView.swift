@@ -13,6 +13,8 @@ final class KeyView: UIView {
     var isPressed = false { didSet { if isPressed != oldValue { applyStyle() } } }
     /// Function keys that are "on" (shift, caps lock) use the accent colour.
     var isActive = false { didSet { if isActive != oldValue { applyStyle() } } }
+    /// What a VoiceOver double-tap does.
+    var onActivate: (() -> Void)?
     var isPrimaryAction = false { didSet { if isPrimaryAction != oldValue { applyStyle() } } }
 
     init(spec: KeySpec, isNumberRow: Bool) {
@@ -20,6 +22,8 @@ final class KeyView: UIView {
         self.isNumberRow = isNumberRow
         super.init(frame: .zero)
         isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = .keyboardKey
         layer.cornerRadius = 9
         layer.cornerCurve = .continuous
         layer.shadowOffset = CGSize(width: 0, height: 1)
@@ -30,12 +34,18 @@ final class KeyView: UIView {
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.5
         icon.contentMode = .center
-        hintLabel.font = Theme.roundedFont(size: 9, weight: .semibold)
+        hintLabel.font = Theme.roundedFont(size: 11, weight: .semibold)
         hintLabel.textAlignment = .right
         [label, icon, hintLabel].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate else { return false }
+        onActivate()
+        return true
+    }
 
     var isFunctionKey: Bool {
         switch spec.action {
@@ -64,7 +74,7 @@ final class KeyView: UIView {
         super.layoutSubviews()
         label.frame = bounds.insetBy(dx: 3, dy: 0)
         icon.frame = bounds
-        hintLabel.frame = CGRect(x: 2, y: 2, width: bounds.width - 5, height: 11)
+        hintLabel.frame = CGRect(x: 2, y: 2, width: bounds.width - 5, height: 13)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 9).cgPath
     }
 
@@ -82,7 +92,7 @@ final class KeyView: UIView {
         let fg = highlighted ? theme.onAccent : (isFunctionKey ? theme.functionLabel : theme.label)
         label.textColor = fg
         icon.tintColor = fg
-        hintLabel.textColor = highlighted ? theme.onAccent.withAlphaComponent(0.7) : theme.secondaryLabel
+        hintLabel.textColor = highlighted ? theme.onAccent : theme.functionLabel
         layer.shadowColor = theme.shadow.cgColor
     }
 }

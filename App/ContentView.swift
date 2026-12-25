@@ -89,12 +89,18 @@ struct ContentView: View {
 
     private var statusSection: some View {
         Section {
-            if keyboardSeenAt > 0 {
+            let contact = KeyboardContact(seenAt: keyboardSeenAt)
+            if contact == .recent {
                 Label("Toetsenbord verbonden — instellingen worden gedeeld", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 Text("Laatst gezien: \(Date(timeIntervalSince1970: keyboardSeenAt).formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            } else if contact == .stale {
+                Label("Toetsenbord al even niet gezien", systemImage: "questionmark.circle.fill")
+                    .foregroundStyle(.orange)
+                Text("Laatst gezien: \(Date(timeIntervalSince1970: keyboardSeenAt).formatted(date: .abbreviated, time: .shortened)). Tik in het testveld onderaan zodat het toetsenbord opent. Blijft dit staan, controleer dan of ‘Volledige toegang’ nog aanstaat.")
+                    .font(.footnote)
             } else if shared.places.isEmpty {
                 Label("Deze installatie heeft geen gedeelde App Group", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
@@ -189,7 +195,7 @@ struct ContentView: View {
         } header: {
             Text("Feedback")
         } footer: {
-            Text("Haptiek werkt alleen met ‘Volledige toegang’ en als ‘Systeemhaptiek’ aanstaat (Instellingen › Geluiden en haptiek). Het klikgeluid volgt ‘Toetsenbordklikken’ daar.")
+            Text("Haptiek en klikgeluid werken alleen met ‘Volledige toegang’. Ze volgen ook ‘Systeemhaptiek’ en ‘Toetsenbordklikken’ in Instellingen › Geluiden en haptiek.")
         }
     }
 

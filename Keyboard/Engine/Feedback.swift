@@ -1,11 +1,10 @@
 import UIKit
 import KeyboardCore
 
-/// Key clicks and haptics.
+/// Key clicks and haptics. iOS only plays either for a keyboard with Full Access.
 ///
-/// - Haptics need Full Access: iOS silently drops them for keyboards without it.
-///   They also follow the system switch Settings › Sounds & Haptics › System Haptics.
-/// - The click sound does NOT need Full Access; it follows the system "Keyboard Clicks" switch.
+/// Haptics also follow the system switch Settings › Sounds & Haptics › System Haptics,
+/// and the click follows "Keyboard Clicks" there.
 final class Feedback {
     enum Tap: CaseIterable {
         /// Letters and space.
@@ -42,7 +41,10 @@ final class Feedback {
         case (.function, .light): return (.medium, 1)
         case (.function, .medium): return (.rigid, 1)
         case (.function, .strong): return (.heavy, 1)
-        case (.tick, _): return (.rigid, 1)
+        // Ticks come in quick series (dragging the cursor), so they stay below the key tap.
+        case (.tick, .light): return (.light, 0.5)
+        case (.tick, .medium): return (.light, 0.8)
+        case (.tick, .strong): return (.medium, 0.8)
         }
     }
 
@@ -65,7 +67,7 @@ final class Feedback {
         case .character, .space: haptic(.key)
         default: haptic(.function)
         }
-        if soundsEnabled {
+        if soundsEnabled, hasFullAccess {
             if let playClick { playClick() } else { UIDevice.current.playInputClick() }
         }
     }

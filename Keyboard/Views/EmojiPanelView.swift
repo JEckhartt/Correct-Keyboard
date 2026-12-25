@@ -42,12 +42,14 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
 
         bar.axis = .horizontal
         bar.distribution = .fillEqually
-        addSubview(bar)
+        // ABC and backspace are used most: they sit at the ends, wider than the rest.
+        [bar, abcButton, backspaceButton].forEach(addSubview)
 
         abcButton.setTitle("ABC", for: .normal)
         abcButton.titleLabel?.font = Theme.roundedFont(size: 15, weight: .semibold)
         abcButton.addTarget(self, action: #selector(close), for: .touchUpInside)
         backspaceButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
+        backspaceButton.accessibilityLabel = "Verwijder"
         backspaceButton.addTarget(self, action: #selector(backspace), for: .touchUpInside)
         settingsButton.setImage(UIImage(systemName: "gearshape"), for: .normal)
         settingsButton.accessibilityLabel = "Instellingen"
@@ -59,37 +61,51 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
 
     func apply(theme: Theme) {
         self.theme = theme
-        backgroundColor = theme.background
+        backgroundColor = .clear
         abcButton.tintColor = theme.label
         backspaceButton.tintColor = theme.label
         settingsButton.tintColor = theme.label
-        categoryButtons.forEach { $0.tintColor = theme.secondaryLabel }
+        tintCategories()
+    }
+
+    private func tintCategories() {
+        categoryButtons.forEach { $0.tintColor = $0.isSelected ? theme.accent : theme.secondaryLabel }
+    }
+
+    private func select(category index: Int) {
+        for button in categoryButtons { button.isSelected = button.tag == index }
+        tintCategories()
     }
 
     private func reloadSections() {
         let recents = UserDefaults.standard.stringArray(forKey: EmojiPanelView.recentsKey) ?? []
-        sections = (recents.isEmpty ? [] : [EmojiCategory(symbol: "clock", emojis: recents)]) + EmojiData.categories
+        sections = (recents.isEmpty ? [] : [EmojiCategory(name: "Recent", symbol: "clock", emojis: recents)]) + EmojiData.categories
         bar.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        bar.addArrangedSubview(abcButton)
         bar.addArrangedSubview(settingsButton)
         categoryButtons = sections.enumerated().map { index, category in
-            let button = UIButton(type: .system)
+            // .custom: a selected .system button draws its own filled box.
+            let button = UIButton(type: .custom)
             button.setImage(UIImage(systemName: category.symbol), for: .normal)
-            button.tintColor = theme.secondaryLabel
             button.tag = index
+            button.accessibilityLabel = category.name
+            button.accessibilityIdentifier = "category-\(index)"
             button.addTarget(self, action: #selector(jump(_:)), for: .touchUpInside)
             bar.addArrangedSubview(button)
             return button
         }
-        bar.addArrangedSubview(backspaceButton)
+        select(category: 0)
         collection.reloadData()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let barHeight: CGFloat = 36
+        let barHeight: CGFloat = 40
+        let endWidth: CGFloat = 52
         collection.frame = CGRect(x: 0, y: 4, width: bounds.width, height: bounds.height - barHeight - 4)
-        bar.frame = CGRect(x: 4, y: bounds.height - barHeight, width: bounds.width - 8, height: barHeight)
+        let barY = bounds.height - barHeight
+        abcButton.frame = CGRect(x: 0, y: barY, width: endWidth, height: barHeight)
+        backspaceButton.frame = CGRect(x: bounds.width - endWidth, y: barY, width: endWidth, height: barHeight)
+        bar.frame = CGRect(x: endWidth, y: barY, width: bounds.width - 2 * endWidth, height: barHeight)
         if let layout = collection.collectionViewLayout as? UICollectionViewFlowLayout {
             let rows = max(1, floor(collection.bounds.height / 40))
             layout.itemSize = CGSize(width: 42, height: collection.bounds.height / rows)
@@ -130,6 +146,15 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     @objc private func jump(_ sender: UIButton) {
         guard sender.tag < sections.count, !sections[sender.tag].emojis.isEmpty else { return }
         collection.scrollToItem(at: IndexPath(item: 0, section: sender.tag), at: .left, animated: false)
+        select(category: sender.tag)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // Only follow the finger: after a tap on a category that one stays selected, also when
+        // it is too short to scroll all the way to the left.
+        guard scrollView.isDragging || scrollView.isDecelerating,
+              let path = collection.indexPathForItem(at: CGPoint(x: collection.contentOffset.x + 30, y: 20)) else { return }
+        select(category: path.section)
     }
 
     @objc private func close() { delegate?.emojiPanelDidClose(self) }

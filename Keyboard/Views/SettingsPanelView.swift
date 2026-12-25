@@ -14,7 +14,7 @@ final class SettingsPanelView: UIView {
     private let settings: KeyboardSettings
     private let header = UIView()
     private let titleLabel = UILabel()
-    private let doneButton = UIButton(type: .system)
+    private let doneButton = UIButton(type: .custom)
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var theme: Theme = .light
@@ -27,7 +27,9 @@ final class SettingsPanelView: UIView {
         titleLabel.text = "Instellingen"
         titleLabel.font = Theme.roundedFont(size: 17, weight: .bold)
         doneButton.setTitle("Klaar", for: .normal)
-        doneButton.titleLabel?.font = Theme.roundedFont(size: 17, weight: .semibold)
+        doneButton.titleLabel?.font = Theme.roundedFont(size: 16, weight: .semibold)
+        doneButton.layer.cornerRadius = 10
+        doneButton.layer.cornerCurve = .continuous
         doneButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.delegate?.settingsPanelDidClose(self)
@@ -50,7 +52,7 @@ final class SettingsPanelView: UIView {
         let headerHeight: CGFloat = 44
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
         titleLabel.frame = CGRect(x: 16, y: 0, width: bounds.width / 2, height: headerHeight)
-        doneButton.frame = CGRect(x: bounds.width - 90, y: 0, width: 80, height: headerHeight)
+        doneButton.frame = CGRect(x: bounds.width - 88, y: 5, width: 76, height: headerHeight - 8)
         scroll.frame = CGRect(x: 0, y: headerHeight, width: bounds.width, height: bounds.height - headerHeight)
         let size = stack.systemLayoutSizeFitting(CGSize(width: bounds.width - 24, height: UIView.layoutFittingCompressedSize.height),
                                                  withHorizontalFittingPriority: .required,
@@ -62,9 +64,10 @@ final class SettingsPanelView: UIView {
     func reload(theme: Theme, status: KeyboardSyncStatus) {
         self.theme = theme
         self.status = status
-        backgroundColor = theme.background
+        backgroundColor = .clear
         titleLabel.textColor = theme.label
-        doneButton.tintColor = theme.accent
+        doneButton.backgroundColor = theme.accent
+        doneButton.setTitleColor(theme.onAccent, for: .normal)
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         buildRows()
         setNeedsLayout()
@@ -109,7 +112,7 @@ final class SettingsPanelView: UIView {
         toggle("Klikgeluid", settings.sounds) { [unowned self] in settings.sounds = $0 }
         note(status.fullAccess
              ? "Voel je niets? Zet ‘Systeemhaptiek’ aan in Instellingen › Geluiden en haptiek. Het klikgeluid volgt ‘Toetsenbordklikken’ daar."
-             : "Haptiek kan alleen met volledige toegang: iOS blokkeert trillen voor toetsenborden zonder. Het klikgeluid werkt wel (als ‘Toetsenbordklikken’ aanstaat in Instellingen › Geluiden en haptiek).")
+             : "Haptiek en klikgeluid werken alleen met volledige toegang: iOS blokkeert trillen en geluid voor toetsenborden zonder.")
 
         section("Verbinding met de app")
         let statusLabel = UILabel()
@@ -132,9 +135,12 @@ final class SettingsPanelView: UIView {
 
     static func statusText(_ status: KeyboardSyncStatus) -> String {
         var lines: [String] = []
-        if let seen = status.appSeenAt {
+        if status.connected, let seen = status.appSeenAt {
             let date = Date(timeIntervalSince1970: seen).formatted(date: .abbreviated, time: .shortened)
             lines.append("✓ Verbonden met de Correct-app (app laatst gezien \(date)). Wijzigingen gaan beide kanten op.")
+        } else if !status.fullAccess, status.appSeenAt != nil {
+            lines.append("Volledige toegang staat uit. Wijzigingen uit de app komen hier aan, maar wat je hier wijzigt bereikt de app niet. "
+                + "Aanzetten: Instellingen › Algemeen › Toetsenbord › Toetsenborden › Correct › Sta volledige toegang toe.")
         } else if !status.fullAccess {
             lines.append("Volledige toegang staat uit, dus de app kan het toetsenbord niet bereiken. De instellingen hier werken wel. "
                 + "Aanzetten: Instellingen › Algemeen › Toetsenbord › Toetsenborden › Correct › Sta volledige toegang toe.")

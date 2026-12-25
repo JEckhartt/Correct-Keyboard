@@ -9,13 +9,14 @@ en zonder dikke balk bovenaan.
 | | |
 |---|---|
 | **Autocorrectie** | Op Apple's offline woordenboeken (`UITextChecker`), maar met een eigen typo-model: toetsen die naast elkaar liggen, verwisselde letters, vergeten apostroffen en accenten wegen elk anders. Twijfelgevallen worden níet gecorrigeerd. |
-| **Ongedaan maken** | Eén backspace direct na een correctie zet je eigen woord terug, en Correct onthoudt het. |
+| **Ongedaan maken** | Eén backspace direct na een correctie zet je eigen woord terug, en Correct onthoudt het. Zet je de cursor midden in een bestaand woord, dan blijft Correct eraf. |
 | **Voorstellen** | Woordaanvullingen, correcties, emoji-tips (`fiets` → 🚲) en voorspellingen van het volgende woord die het toetsenbord van jóu leert (lokaal). |
-| **Grammatica** | Regels per taal, volledig op het toestel. NL: d/t (`ik wordt`, `hij word ziek`, `wordt jij`), voltooid deelwoord (`is gebeurt`), `groter als`, `hun hebben`. EN: a/an, `could of`, `better then`, `your welcome`. DE: `ihr seit`, `größer wie`, zelfstandige naamwoorden met hoofdletter. FR: elisie (`je ai`, `si il`), smalle spatie vóór `? ! : ;`. Overal: dubbele woorden. |
+| **Grammatica** | Regels per taal, volledig op het toestel. NL: d/t (`ik wordt`, `hij word ziek`, `wordt jij`), voltooid deelwoord (`is gebeurt`), `groter als`, `hun hebben`. EN: a/an, `could of`, `better then`, `your welcome`. DE: `ihr seit`, `größer wie`, zelfstandige naamwoorden met hoofdletter. FR: elisie (`je ai`, `si il`), smalle spatie vóór `? ! : ;`. Overal: dubbele woorden. Liever een fout gemist dan goede tekst afgekeurd: `je antwoord` en `beter als je komt` blijven staan, en twijfelgevallen (`groter als`) worden alleen voorgesteld, nooit vanzelf aangepast. |
 | **Top bar** | Standaard een smalle strook van 30 pt (Apple: ~45). Of helemaal weg: dan staat de correctie op de spatiebalk (`→ hallo`) en zweeft een grammaticatip even boven de toetsen. |
+| **Toetsen** | De letter verschijnt groot boven je vinger. De achtergrond is die van iOS zelf, dus geen naden of afgesneden hoeken. Alle toetsen hebben een naam voor VoiceOver, met accenten, taal en instellingen als acties. |
 | **Cijferrij** | Optioneel, iets lager dan een normale rij. |
 | **Emoji** | Eigen paneel met categorieën en recent gebruikt. |
-| **Talen** | Nederlands, English (QWERTY), Deutsch (QWERTZ), Français (AZERTY). Veeg over de spatiebalk om te wisselen. Lang drukken geeft accenten per taal (NL: `i` → `ij`, `ï`). |
+| **Talen** | Nederlands, English (QWERTY), Deutsch (QWERTZ), Français (AZERTY). Veeg over de spatiebalk om te wisselen. Lang drukken en schuiven geeft accenten per taal (NL: `i` → `ij`, `ï`); loslaten zonder schuiven geeft gewoon de letter. |
 | **Extra's** | Spatiebalk ingedrukt houden = cursor verplaatsen. Backspace ingedrukt houden versnelt naar hele woorden. Dubbeltik shift = caps lock. Dubbele spatie = punt. Toetsen zonder dode zones tussen de knoppen, en roll-over voor snel typen met twee duimen. |
 
 ## Opbouw
@@ -101,6 +102,6 @@ toegang werkt typen, corrigeren en voorspellen gewoon, met standaardinstellingen
 ## Beperkingen van iOS (niet te omzeilen)
 
 - In wachtwoordvelden en telefoonnummer-velden gebruikt iOS altijd het systeemtoetsenbord.
-- Toetsen-popups kunnen niet boven de rand van het toetsenbord uitsteken; daarom licht
-  een toets op in plaats van een "bubbel" te tonen, en blijven accent-popups binnen het toetsenbord.
+- Popups kunnen niet boven de rand van het toetsenbord uitsteken. De bovenste rij toont de vergrote letter
+  daarom over de voorstellenbalk; zonder balk is daar geen ruimte voor en licht alleen de toets op.
 - Dicteren via de microfoonknop is niet beschikbaar voor toetsenborden van derden.
