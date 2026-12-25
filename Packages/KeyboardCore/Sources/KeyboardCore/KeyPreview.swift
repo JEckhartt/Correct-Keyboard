@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Where the enlarged letter appears while a key is held down: right above the key,
 /// so the finger doesn't cover it.
