@@ -39,13 +39,21 @@ def write(language, entries):
     print(path.name, len(lines), 'words', path.stat().st_size // 1024, 'kB')
 
 
+def occurrences(word):
+    """How often a word was seen. The source cuts words at an apostrophe, so "auto's" was counted as
+    "auto" and "s": take it as a quarter of the rarest of the two."""
+    if "'" not in word:
+        return seen.get(word, 0)
+    return min(seen.get(part, 0) for part in word.split("'") if part) // 4
+
+
 seen = counts('nl', 'full')
 dictionary = {w for w in (l.strip() for l in open(opentaal / 'wordlist.txt', encoding='utf8')) if WORD.match(w) and len(w) <= 28}
 lower = {w for w in dictionary if w == w.lower()}
 entries = {}
 for w in dictionary:
     # "Pas" (a name) must not borrow how common "pas" is.
-    entries[w] = level(0 if w != w.lower() and w.lower() in lower else seen.get(w.lower(), 0))
+    entries[w] = level(0 if w != w.lower() and w.lower() in lower else occurrences(w.lower()))
 folded = {w.lower() for w in dictionary}
 for w, n in counts('nl', '50k').items():
     if w not in folded and WORD.match(w) and n >= 100:

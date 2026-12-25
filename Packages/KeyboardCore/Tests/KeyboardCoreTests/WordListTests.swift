@@ -58,6 +58,27 @@ final class WordListTests: XCTestCase {
         }
     }
 
+    /// The frequency source cuts words at an apostrophe, so these used to count as never seen: "autos" became "auto".
+    func testForgottenApostrophes() {
+        let engine = Shipped.engine()
+        for (typed, meant) in [
+            ("autos", "auto's"), ("fotos", "foto's"), ("babys", "baby's"), ("paginas", "pagina's"), ("videos", "video's"), ("collegas", "collega's"),
+            ("menus", "menu's"), ("opas", "opa's"), ("euros", "euro's"), ("cameras", "camera's"), ("Fotos", "Foto's"), ("hobbys", "hobby's")
+        ] {
+            XCTAssertEqual(engine.autocorrection(for: typed, language: .dutch), meant, typed)
+        }
+        for word in ["auto's", "foto’s", "zo'n", "Lucas", "Thomas", "Jonas", "Texas", "atlas", "kompas", "jas"] {
+            XCTAssertNil(engine.autocorrection(for: word, language: .dutch), word)
+        }
+        // Whoever types the apostrophe means it: "Tom's fiets", "da's goed".
+        for word in ["Tom's", "da's", "John’s", "Eckhartt's"] {
+            XCTAssertNil(engine.autocorrection(for: word, language: .dutch), word)
+        }
+        // On an English sentence "videos" is right.
+        XCTAssertNil(engine.autocorrection(for: "videos", language: .english))
+        XCTAssertTrue(Shipped.lists[.dutch]!.completions(of: "foto", limit: 6).contains { $0.word == "foto's" })
+    }
+
     func testRealWordsSlangAndNamesStay() {
         let engine = Shipped.engine()
         for word in ["fiets", "thuiswerkdag", "zo’n", "Eén", "hey", "joh", "amai", "goesting", "gij", "chill", "appen", "meeting", "deadline", "sorry", "weekend"] {

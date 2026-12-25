@@ -13,7 +13,7 @@ final class SpellingTests: XCTestCase {
     afspraal afspraak;kijkrn kijken;gaam gaan;wachyen wachten;trzin trein;boodschapoen boodschappen;lekekr lekker;zullrn zullen;\
     gewerkd gewerkt;gemaakd gemaakt;gefietsd gefietst;gebeurdt gebeurt;vergadring vergadering;belangrjk belangrijk;verjaardga verjaardag;\
     gisteravomd gisteravond;natuulijk natuurlijk;probeer probeer;moeiljk moeilijk;eerstvolgede eerstvolgende;volegnde volgende;\
-    dezw deze;sgool school;kwartie kwartier;telefoom telefoon;aub aub;zeket zeker;hartelik hartelijk;groetjs groetjes
+    dezw deze;sgool school;kwartie kwartier;telefoom telefoon;aub aub;zeket zeker;hartelik hartelijk;groetjs groetjes;autos auto's;fotos foto's;babys baby's
     """
     static let correct = """
     appje appen whatsappen oké joh idd gwn ff haha Jeroen Sanne Eckhartt Utrecht Antwerpen fietstas vaatwasser terrasje \
@@ -37,7 +37,7 @@ final class SpellingTests: XCTestCase {
             print("DIAG \(p[0]) → \(result) (moet \(p[1]))")
         }
         print("DIAG typfouten: goed \(right), fout \(wrong)")
-        XCTAssertGreaterThanOrEqual(right, 58)
+        XCTAssertGreaterThanOrEqual(right, 61)
         XCTAssertLessThanOrEqual(wrong, 3)
     }
 

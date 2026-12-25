@@ -182,6 +182,8 @@ public final class SuggestionEngine {
         let entry = list.entry(ignoringCapital: word)
         guard entry?.verified != true else { return nil }
         if let right = entry?.correction { return casedCandidate(typed: word, candidate: right) }
+        // "Tom's", "da's": an apostrophe is typed on purpose.
+        if list.isDictionary, word.contains(where: { $0 == "'" || $0 == "’" }) { return nil }
         let iosKnows = spell.isKnown(word, language: language)
         guard list.isDictionary || !iosKnows else { return nil }
 
@@ -221,10 +223,11 @@ public final class SuggestionEngine {
 
         if let meant {
             // "mischien" is common too, but "misschien" is that much more common that it's a mistake.
-            // Forgotten accents ("ideeen") are always one.
+            // Forgotten accents ("ideeen") and apostrophes ("videos") are always one.
             let gap = best.level - meant
             let onlyCapital = best.word.lowercased() == word.lowercased()
-            let isMisspelling = best.cost <= 0.11 && !onlyCapital || best.cost <= 0.6 && word.count >= 6 && gap >= 7 || best.cost <= 1.05 && word.count >= 8 && gap >= 13
+            let onlyApostrophe = best.word.lowercased().replacingOccurrences(of: "'", with: "") == word.lowercased()
+            let isMisspelling = (best.cost <= 0.11 || onlyApostrophe) && !onlyCapital || best.cost <= 0.6 && word.count >= 6 && gap >= 7 || best.cost <= 1.05 && word.count >= 8 && gap >= 13
             if !isMisspelling, best.total + SuggestionEngine.benefitOfTheDoubt > -SuggestionEngine.commonness * Double(meant) { return nil }
         }
 
