@@ -9,6 +9,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "KeyboardCore"),
-        .testTarget(name: "KeyboardCoreTests", dependencies: ["KeyboardCore"])
+        .testTarget(name: "KeyboardCoreTests", dependencies: ["KeyboardCore"], exclude: ["dutch-sentences.txt"])
     ]
 )

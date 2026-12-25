@@ -8,10 +8,11 @@ en zonder dikke balk bovenaan.
 
 | | |
 |---|---|
-| **Autocorrectie** | Op Apple's offline woordenboeken (`UITextChecker`), maar met een eigen typo-model: toetsen die naast elkaar liggen, verwisselde letters, vergeten apostroffen en accenten wegen elk anders. Twijfelgevallen worden níet gecorrigeerd. |
+| **Autocorrectie** | Weegt elke mogelijke tikfout tegen hoe vaak een woord voorkomt: `neit` → `niet`, `gezelig` → `gezellig`, `ideeen` → `ideeën`. Met een eigen Nederlands woordenboek (OpenTaal, 415.000 woorden) naast dat van iOS. Twijfelgevallen worden níet gecorrigeerd. |
+| **Taal herkennen** | Typ je Nederlands terwijl de spatiebalk op Engels staat, dan merkt Correct dat na een paar woorden en wisselt mee. Woorden uit je andere talen blijven staan. Uit te zetten. |
 | **Ongedaan maken** | Eén backspace direct na een correctie zet je eigen woord terug, en Correct onthoudt het. Zet je de cursor midden in een bestaand woord, dan blijft Correct eraf. |
 | **Voorstellen** | Woordaanvullingen, correcties, emoji-tips (`fiets` → 🚲) en voorspellingen van het volgende woord die het toetsenbord van jóu leert (lokaal). |
-| **Grammatica** | Regels per taal, volledig op het toestel. NL: d/t (`ik wordt`, `hij word ziek`, `wordt jij`), voltooid deelwoord (`is gebeurt`), `groter als`, `hun hebben`. EN: a/an, `could of`, `better then`, `your welcome`. DE: `ihr seit`, `größer wie`, zelfstandige naamwoorden met hoofdletter. FR: elisie (`je ai`, `si il`), smalle spatie vóór `? ! : ;`. Overal: dubbele woorden. Liever een fout gemist dan goede tekst afgekeurd: `je antwoord` en `beter als je komt` blijven staan, en twijfelgevallen (`groter als`) worden alleen voorgesteld, nooit vanzelf aangepast. |
+| **Grammatica** | Volledig op het toestel. NL: d, t en dt voor ruim 1.000 werkwoorden (`ik wordt`, `hij vind`, `mijn moeder vind`, `wat vindt je ervan`, `het gebeurd vaak`, `is gebeurt`), `hij heb`, `hij wilt`, `groter als`, `hun hebben`. EN: a/an, `could of`, `better then`, `your welcome`. DE: `ihr seit`, `größer wie`. FR: elisie (`je ai`, `si il`), smalle spatie vóór `? ! : ;`. Overal: dubbele woorden. Zekere fouten worden vanzelf verbeterd (één backspace zet ze terug), twijfelgevallen alleen voorgesteld. |
 | **Top bar** | Standaard een smalle strook van 30 pt (Apple: ~45). Of helemaal weg: dan staat de correctie op de spatiebalk (`→ hallo`) en zweeft een grammaticatip even boven de toetsen. |
 | **Toetsen** | De letter verschijnt groot boven je vinger. De achtergrond is die van iOS zelf, dus geen naden of afgesneden hoeken. Alle toetsen hebben een naam voor VoiceOver, met accenten, taal en instellingen als acties. |
 | **Cijferrij** | Optioneel, iets lager dan een normale rij. |
@@ -36,6 +37,9 @@ Packages/KeyboardCore/   Platformonafhankelijke kern + tests
   TypoModel                Gewogen Damerau-Levenshtein met toetsafstanden
   SuggestionEngine         Beslist wat er gecorrigeerd/voorgesteld wordt
   GrammarChecker           Grammaticaregels per taal
+  DutchVerbEndings         d, t of dt: kijkt naar de hele zin tot nu toe
+  WordList                 Bestaande woorden en hoe vaak ze voorkomen (Keyboard/Resources)
+  LanguageGuesser          In welke van je talen je typt
   UserLexicon              Wat het toetsenbord van je leert (op het toestel)
   Layout / Language        Indelingen en accenten per taal
 ```
@@ -62,6 +66,19 @@ cd Packages/KeyboardCore && swift test
 ```
 
 De toetsenbordtests (`CorrectKeyboardTests`) draaien in Xcode met ⌘U op een simulator, en in CI bij elke push.
+
+### Hoe goed is de controle?
+
+Gemeten op 195.000 alledaagse Nederlandse zinnen van [Tatoeba](https://tatoeba.org), woord voor woord getypt:
+
+- **d/t/dt:** van 11.254 ingebouwde fouten wordt 64% vanzelf verbeterd en 13% voorgesteld. Van de goede zinnen
+  worden er 25 aangepast, waarvan een groot deel echte fouten van de schrijver zijn.
+- **Spelling:** van 2.500 nagebootste tikfouten wordt 88% goed verbeterd en 5% verkeerd; ongeveer 1 op de 1.000
+  goede woorden wordt ten onrechte aangepast, vooral zeldzame namen.
+
+Een vaste steekproef van 4.000 zinnen draait mee in de tests. De lijsten maak je opnieuw met
+`scripts/make-word-lists.py` en `scripts/make-dutch-verbs.py`; herkomst en licenties staan in
+`Keyboard/Resources/LICENTIES.txt`.
 
 ## Instellingen
 

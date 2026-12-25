@@ -96,7 +96,15 @@ final class KeysView: UIView {
     func update(layout newLayout: KeyboardLayout, theme newTheme: Theme) {
         let themeChanged = newTheme.key != theme.key
         theme = newTheme
-        if newLayout != layout || keyViews.isEmpty {
+        if newLayout != layout, hasSameKeys(as: newLayout) {
+            // Only the accents differ, as between Dutch and English. Fingers may be on the keys right
+            // now, so change those in place.
+            layout = newLayout
+            for (views, row) in zip(keyViews, layout.rows) {
+                for (view, spec) in zip(views, row.keys) { view.spec = spec }
+            }
+            refreshLabels()
+        } else if newLayout != layout || keyViews.isEmpty {
             layout = newLayout
             cancelAllTouches()
             keyViews.flatMap { $0 }.forEach { $0.removeFromSuperview() }
@@ -113,6 +121,12 @@ final class KeysView: UIView {
             refreshLabels()
         } else if themeChanged {
             refreshLabels()
+        }
+    }
+
+    private func hasSameKeys(as other: KeyboardLayout) -> Bool {
+        !keyViews.isEmpty && layout.rows.count == other.rows.count && zip(layout.rows, other.rows).allSatisfy { a, b in
+            a.height == b.height && a.keys.map(\.action) == b.keys.map(\.action) && a.keys.map(\.width) == b.keys.map(\.width)
         }
     }
 

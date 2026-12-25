@@ -37,6 +37,7 @@ public final class KeyboardSettings {
         public static let sounds = "sounds"
         public static let hapticStrength = "hapticStrength"
         public static let languages = "languages"
+        public static let autoLanguage = "autoLanguage"
         public static let currentLanguage = "currentLanguage"
         public static let resetLexiconToken = "resetLexiconToken"
         /// When any setting last changed, to decide which copy is newer.
@@ -50,7 +51,7 @@ public final class KeyboardSettings {
 
         /// Everything that is synced between app and keyboard.
         public static let synced = [autocorrect, suggestions, barMode, grammar, grammarAutoApply, autoCapitalize,
-                                    doubleSpacePeriod, numberRow, haptics, hapticStrength, sounds, languages, currentLanguage,
+                                    doubleSpacePeriod, numberRow, haptics, hapticStrength, sounds, languages, autoLanguage, currentLanguage,
                                     resetLexiconToken]
     }
 
@@ -195,6 +196,7 @@ public final class KeyboardSettings {
         Key.sounds: false,
         Key.hapticStrength: HapticStrength.medium.rawValue,
         Key.languages: "nl,en",
+        Key.autoLanguage: true,
         Key.currentLanguage: "nl",
         Key.resetLexiconToken: 0
     ]
@@ -249,6 +251,12 @@ public final class KeyboardSettings {
     public var sounds: Bool {
         get { defaults.bool(forKey: Key.sounds) }
         set { store(newValue, Key.sounds) }
+    }
+
+    /// Follow the language being typed instead of only the one on the space bar.
+    public var autoLanguage: Bool {
+        get { defaults.bool(forKey: Key.autoLanguage) }
+        set { store(newValue, Key.autoLanguage) }
     }
 
     /// Enabled languages, in switching order. Never empty.

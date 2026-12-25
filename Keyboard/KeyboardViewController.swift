@@ -31,6 +31,10 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: State
     private var language: KeyboardLanguage = .dutch
+    /// The language of the text, which may differ from the one on the space bar.
+    private var typingLanguage: KeyboardLanguage = .dutch
+    /// Picked with a swipe, so only a clear majority of words may overrule it.
+    private var languageWasChosen = false
     private var page: KeyboardPage = .letters
     private var shift: ShiftState = .off
     private var shiftIsAutomatic = false
@@ -40,7 +44,9 @@ final class KeyboardViewController: UIInputViewController {
     private var showingEmoji = false
 
     /// Lets one backspace undo the last autocorrection.
-    private var lastAutocorrection: (original: String, replacement: String, separator: String)?
+    private var lastAutocorrection: (original: String, replacement: String, separator: String, isGrammar: Bool)?
+    /// Grammar fixes the user undid: leave those words alone from then on.
+    private var keptGrammar: Set<String> = []
     private var pendingGrammarFix: GrammarFix?
     private var pendingFixSeparator = " "
     /// A space we added after a tapped suggestion; punctuation typed next replaces it.
@@ -54,6 +60,7 @@ final class KeyboardViewController: UIInputViewController {
         let before: String?, after: String?
         let language: KeyboardLanguage
         let autocorrect: Bool
+        let words: Int
     }
     private var suggestionInput: SuggestionInput?
     private var suggestionCache = SuggestionResult.empty
@@ -158,6 +165,8 @@ final class KeyboardViewController: UIInputViewController {
         loadSettings()
         page = startingPage()
         lastKeyboardType = proxy.keyboardType
+        languageWasChosen = false
+        followLanguage()
         shift = .off
         showEmoji(false)
         showSettings(false)
@@ -196,6 +205,7 @@ final class KeyboardViewController: UIInputViewController {
             lastKeyboardType = proxy.keyboardType
             page = startingPage()
         }
+        followLanguage()
         rebuild()
         refresh()
     }
@@ -230,7 +240,11 @@ final class KeyboardViewController: UIInputViewController {
 
     private func loadSettings() {
         syncWithApp()
+        if language != settings.currentLanguage || typingLanguage.layoutStyle == language.layoutStyle {
+            typingLanguage = settings.currentLanguage
+        }
         language = settings.currentLanguage
+        loadWords()
 
         feedback.hasFullAccess = fullAccess
         feedback.hapticsEnabled = settings.haptics
@@ -256,10 +270,11 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Autocorrection is off where it would be harmful: URLs, e-mail addresses, numbers,
-    /// or fields that explicitly ask for it.
-    private var autocorrectActive: Bool {
-        guard settings.autocorrect, proxy.autocorrectionType != .no, !isNumericField else { return false }
+    private var autocorrectActive: Bool { settings.autocorrect && fieldAllowsCorrection }
+
+    /// Correcting would be harmful in URLs, e-mail addresses, numbers, or fields that explicitly refuse it.
+    private var fieldAllowsCorrection: Bool {
+        guard proxy.autocorrectionType != .no, !isNumericField else { return false }
         switch proxy.keyboardType ?? .default {
         case .URL, .emailAddress: return false
         default: return true
@@ -270,7 +285,40 @@ final class KeyboardViewController: UIInputViewController {
         settings.suggestions && proxy.autocorrectionType != .no && !isNumericField
     }
 
-    private var grammarActive: Bool { settings.grammar && autocorrectActive }
+    private var grammarActive: Bool { settings.grammar && fieldAllowsCorrection }
+
+    // MARK: - Words and language
+
+    private func loadWords() {
+        let languages = settings.languages
+        engine.languages = languages
+        guard Set(engine.lists.keys) != Set(languages) else { return }
+        WordLists.load(languages) { [weak self] lists in
+            guard let self, Set(lists.keys) != Set(self.engine.lists.keys) else { return }
+            self.engine.lists = lists
+            self.followLanguage()
+            self.refresh()
+        }
+    }
+
+    /// Follows the language of the text, so Dutch isn't "corrected" to English because the space bar
+    /// still says English.
+    private func followLanguage() {
+        guard settings.autoLanguage, settings.languages.count > 1, let text = proxy.documentContextBeforeInput else {
+            typingLanguage = language
+            return
+        }
+        let found = LanguageGuesser(lists: engine.lists).language(of: text, current: typingLanguage, among: settings.languages, chosen: languageWasChosen)
+        guard found != typingLanguage else { return }
+        typingLanguage = found
+        languageWasChosen = false
+        // Never move letters under the user's thumbs: AZERTY and QWERTZ stay until they swipe.
+        guard found != language, found.layoutStyle == language.layoutStyle else { return }
+        language = found
+        settings.currentLanguage = found
+        pushSettingsToApp()
+        rebuild()
+    }
 
     private func startingPage() -> KeyboardPage { isNumericField ? .numbers : .letters }
 
@@ -348,10 +396,11 @@ final class KeyboardViewController: UIInputViewController {
         if suggestionsActive || (!stripIsVisible && autocorrectActive) {
             let input = SuggestionInput(before: proxy.documentContextBeforeInput,
                                         after: proxy.documentContextAfterInput,
-                                        language: language,
-                                        autocorrect: autocorrectActive && !suppressAutocorrectOnce)
+                                        language: typingLanguage,
+                                        autocorrect: autocorrectActive && !suppressAutocorrectOnce,
+                                        words: engine.lists.count)
             if input != suggestionInput {
-                suggestionCache = engine.suggestions(for: cursorContext, language: language, autocorrect: input.autocorrect)
+                suggestionCache = engine.suggestions(for: cursorContext, language: typingLanguage, autocorrect: input.autocorrect)
                 suggestionInput = input
             }
             result = suggestionCache
@@ -436,7 +485,7 @@ final class KeyboardViewController: UIInputViewController {
 
     /// French typography: narrow no-break space before ? ! : ;
     private func punctuation(_ mark: String) -> String {
-        guard language.spacesBeforeHighPunctuation, "?!:;".contains(mark),
+        guard typingLanguage.spacesBeforeHighPunctuation, "?!:;".contains(mark),
               proxy.keyboardType != .URL, proxy.keyboardType != .emailAddress,
               let before = proxy.documentContextBeforeInput, let previous = before.last,
               previous.isLetter || previous.isNumber else { return mark }
@@ -457,13 +506,14 @@ final class KeyboardViewController: UIInputViewController {
             proxy.insertText(separator)
             return
         }
+        followLanguage()
         let word = context.currentWord
         var finalWord = word
 
         if !word.isEmpty, autocorrectActive, !suppressAutocorrectOnce,
-           let correction = engine.autocorrection(for: word, language: language) {
+           let correction = engine.autocorrection(for: word, language: typingLanguage, startsSentence: context.isSentenceStart) {
             replaceCurrentWord(word, with: correction)
-            lastAutocorrection = (word, correction, separator)
+            lastAutocorrection = (word, correction, separator, false)
             finalWord = correction
         } else {
             lastAutocorrection = nil
@@ -492,8 +542,9 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func checkGrammar(_ text: String, separator: String) {
-        guard grammarActive, let fix = grammar.check(text, language: language) else { return }
-        if fix.autoApply || (settings.grammarAutoApply && !fix.onlySuggest) {
+        guard grammarActive, let fix = grammar.check(text, separator: separator, language: typingLanguage),
+              !keptGrammar.contains(fix.original.lowercased()) else { return }
+        if (fix.autoApply && settings.autocorrect) || (settings.grammarAutoApply && !fix.onlySuggest) {
             apply(fix, separator: separator)
         } else {
             pendingGrammarFix = fix
@@ -509,7 +560,12 @@ final class KeyboardViewController: UIInputViewController {
         }
         for _ in 0..<(fix.original.count + separator.count) { proxy.deleteBackward() }
         proxy.insertText(fix.replacement + separator)
-        lastAutocorrection = nil
+        // One backspace undoes this too, back to what was typed: "gebeurdt" may have become "gebeurt" on the way.
+        if let last = lastAutocorrection, last.replacement == fix.original {
+            lastAutocorrection = (last.original, fix.replacement, separator, false)
+        } else {
+            lastAutocorrection = (fix.original, fix.replacement, separator, true)
+        }
         clearPendingGrammar()
     }
 
@@ -557,7 +613,7 @@ final class KeyboardViewController: UIInputViewController {
             // Undo the correction: the user meant what they typed.
             for _ in 0..<(last.replacement.count + last.separator.count) { proxy.deleteBackward() }
             proxy.insertText(last.original)
-            lexicon.learn(last.original)
+            if last.isGrammar { keptGrammar.insert(last.original.lowercased()) } else { lexicon.learn(last.original) }
             suppressAutocorrectOnce = true
             lastAutocorrection = nil
         } else {
@@ -615,6 +671,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func setLanguage(_ newLanguage: KeyboardLanguage) {
         language = newLanguage
+        typingLanguage = newLanguage
+        languageWasChosen = true
         settings.currentLanguage = newLanguage
         pushSettingsToApp()
         rebuild()
@@ -707,7 +765,7 @@ extension KeyboardViewController: SuggestionStripDelegate {
             proxy.insertText(context.currentWord.isEmpty ? suggestion.text : " " + suggestion.text)
             lastAutocorrection = nil
         case .literal:
-            if !engine.isKnown(context.currentWord, language: language) {
+            if !engine.isKnown(context.currentWord, language: typingLanguage) {
                 lexicon.learn(context.currentWord)
             }
             addSpaceAfterSuggestion()
@@ -778,6 +836,8 @@ extension KeyboardViewController: SettingsPanelDelegate {
     func settingsPanelDidChange(_ panel: SettingsPanelView) {
         pushSettingsToApp()
         language = settings.currentLanguage
+        typingLanguage = language
+        loadWords()
         let hapticsChanged = feedback.hapticsEnabled != settings.haptics || feedback.strength != settings.hapticStrength
         feedback.hapticsEnabled = settings.haptics
         feedback.strength = settings.hapticStrength
@@ -826,4 +886,7 @@ extension KeyboardViewController {
     var testSpaceTitle: String { keysView.testDisplay.spaceTitle }
     var testKeysView: KeysView { keysView }
     var testFeedback: Feedback { feedback }
+    var testTypingLanguage: KeyboardLanguage { typingLanguage }
+    /// Waits for the word lists, which otherwise arrive a moment after the keyboard.
+    func testLoadWords() { engine.lists = WordLists.loadNow(settings.languages) }
 }

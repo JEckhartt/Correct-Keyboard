@@ -84,6 +84,7 @@ final class KeyboardControllerTests: XCTestCase {
         vc.fullAccessOverride = fullAccess
         vc.loadViewIfNeeded()
         vc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 300)
+        vc.testLoadWords()
         vc.viewWillAppear(false)
         vc.view.layoutIfNeeded()
         return vc
@@ -174,29 +175,107 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(proxy.text, "Hello  ")
     }
 
-    func testGrammarSetting() {
-        preset { $0.languages = [.dutch] }
-        let vc = makeKeyboard()
-        type("ik wordt ", in: vc)
-        guard case .grammar? = vc.testSlots[1]?.kind else {
-            return XCTFail("Expected a grammar fix in the middle slot, got \(String(describing: vc.testSlots[1]))")
-        }
-
-        proxy.text = ""
-        preset { $0.grammar = false }
-        let off = makeKeyboard()
-        type("ik wordt ", in: off)
-        if case .grammar? = off.testSlots[1]?.kind { XCTFail("Grammar is off but still suggested") }
+    private func isGrammar(_ suggestion: Suggestion?) -> Bool {
+        if case .grammar? = suggestion?.kind { return true }
+        return false
     }
 
-    func testGrammarAutoApplySetting() {
+    func testCertainVerbEndingsAreCorrectedWhileTyping() {
+        preset { $0.languages = [.dutch] }
+        for (typed, expected) in [
+            ("ik vindt ", "Ik vind "), ("hij word ", "Hij wordt "), ("het is gebeurt ", "Het is gebeurd "),
+            ("dat word lastig ", "Dat wordt lastig "), ("wat is er gebeurdt ", "Wat is er gebeurd "), ("ik heb gewerkd ", "Ik heb gewerkt ")
+        ] {
+            proxy.text = ""
+            type(typed, in: makeKeyboard())
+            XCTAssertEqual(proxy.text, expected)
+        }
+    }
+
+    func testBackspaceUndoesAVerbEndingAndKeepsIt() {
+        preset { $0.languages = [.dutch] }
+        let vc = makeKeyboard()
+        type("ik vindt ", in: vc)
+        backspace(vc)
+        XCTAssertEqual(proxy.text, "Ik vindt")
+        type(" ", in: vc)
+        XCTAssertEqual(proxy.text, "Ik vindt ", "The user insisted")
+    }
+
+    func testGrammarSetting() {
         preset {
             $0.languages = [.dutch]
-            $0.grammarAutoApply = true
+            $0.grammar = false
+        }
+        let off = makeKeyboard()
+        type("ik wordt ", in: off)
+        XCTAssertEqual(proxy.text, "Ik wordt ")
+        XCTAssertFalse(isGrammar(off.testSlots[1]))
+    }
+
+    /// With autocorrection off nothing changes by itself, but the check still speaks up.
+    func testGrammarOnlySuggestsWithoutAutocorrection() {
+        preset {
+            $0.languages = [.dutch]
+            $0.autocorrect = false
         }
         let vc = makeKeyboard()
         type("ik wordt ", in: vc)
-        XCTAssertEqual(proxy.text, "Ik word ")
+        XCTAssertEqual(proxy.text, "Ik wordt ")
+        XCTAssertTrue(isGrammar(vc.testSlots[1]))
+    }
+
+    /// "Tom" at the start of a sentence could be any word with a capital, so that one is less certain.
+    func testLessCertainGrammarSetting() {
+        preset { $0.languages = [.dutch] }
+        let careful = makeKeyboard()
+        type("tom vind schaken ", in: careful)
+        XCTAssertEqual(proxy.text, "Tom vind schaken ")
+        XCTAssertTrue(isGrammar(careful.testSlots[1]))
+
+        proxy.text = ""
+        preset { $0.grammarAutoApply = true }
+        type("tom vind schaken ", in: makeKeyboard())
+        XCTAssertEqual(proxy.text, "Tom vindt schaken ")
+    }
+
+    // MARK: Language
+
+    func testDutchOnTheEnglishKeyboardSurvivesAndSwitches() {
+        preset {
+            $0.languages = [.english, .dutch]
+            $0.currentLanguage = .english
+        }
+        let vc = makeKeyboard()
+        type("ik ga met de trein naar mijn moeder want zij word zestig ", in: vc)
+        XCTAssertEqual(proxy.text, "Ik ga met de trein naar mijn moeder want zij wordt zestig ")
+        XCTAssertEqual(vc.testLanguage, .dutch)
+        XCTAssertTrue(vc.testSpaceTitle.contains("Nederlands"))
+    }
+
+    func testLanguageStaysPutWhenAskedTo() {
+        preset {
+            $0.languages = [.english, .dutch]
+            $0.currentLanguage = .english
+            $0.autoLanguage = false
+        }
+        let vc = makeKeyboard()
+        type("mijn moeder komt morgen ", in: vc)
+        XCTAssertEqual(vc.testLanguage, .english)
+        XCTAssertEqual(proxy.text, "Mijn moeder komt morgen ", "Words of another enabled language are left alone")
+    }
+
+    /// The layout must not change under the user's thumbs.
+    func testAnotherLayoutIsFollowedWithoutMovingTheKeys() {
+        preset {
+            $0.languages = [.dutch, .french]
+            $0.currentLanguage = .dutch
+        }
+        let vc = makeKeyboard()
+        type("je suis avec mon ", in: vc)
+        XCTAssertEqual(vc.testTypingLanguage, .french)
+        XCTAssertEqual(vc.testLanguage, .dutch)
+        XCTAssertEqual(vc.testLayout.rows[0].keys.first?.action, .character("q"))
     }
 
     func testUncertainGrammarFixIsNeverAppliedUnasked() {
@@ -207,7 +286,7 @@ final class KeyboardControllerTests: XCTestCase {
         let vc = makeKeyboard()
         type("hij is groter als ", in: vc)
         XCTAssertEqual(proxy.text, "Hij is groter als ")
-        guard case .grammar? = vc.testSlots[1]?.kind else { return XCTFail("It should still be suggested") }
+        XCTAssertTrue(isGrammar(vc.testSlots[1]), "It should still be suggested")
     }
 
     // MARK: Editing in existing text
@@ -347,7 +426,8 @@ final class KeyboardControllerTests: XCTestCase {
             ("Autocorrectie", { $0.autocorrect }),
             ("Voorstellen", { $0.suggestions }),
             ("Grammaticacontrole", { $0.grammar }),
-            ("Grammatica automatisch toepassen", { $0.grammarAutoApply }),
+            ("Ook minder zekere grammatica", { $0.grammarAutoApply }),
+            ("Taal zelf herkennen", { $0.autoLanguage }),
             ("Automatische hoofdletters", { $0.autoCapitalize }),
             ("Dubbele spatie = punt", { $0.doubleSpacePeriod }),
             ("Cijferrij", { $0.numberRow }),

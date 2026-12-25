@@ -23,6 +23,7 @@ struct ContentView: View {
     @AppStorage(Key.sounds, store: store) private var sounds = false
     @AppStorage(Key.hapticStrength, store: store) private var hapticStrength = HapticStrength.medium.rawValue
     @AppStorage(Key.languages, store: store) private var languagesRaw = "nl,en"
+    @AppStorage(Key.autoLanguage, store: store) private var autoLanguage = true
     @AppStorage(Key.resetLexiconToken, store: store) private var resetToken = 0
 
     @State private var keyboardSeenAt = 0.0
@@ -63,7 +64,7 @@ struct ContentView: View {
 
     private var fingerprint: String {
         "\(autocorrect)\(suggestions)\(barMode)\(grammar)\(grammarAutoApply)\(autoCapitalize)"
-            + "\(doubleSpacePeriod)\(numberRow)\(haptics)\(hapticStrength)\(sounds)\(languagesRaw)\(resetToken)"
+            + "\(doubleSpacePeriod)\(numberRow)\(haptics)\(hapticStrength)\(sounds)\(languagesRaw)\(autoLanguage)\(resetToken)"
     }
 
     // MARK: Sections
@@ -146,10 +147,11 @@ struct ContentView: View {
                     }
                 }
             }
+            Toggle("Taal zelf herkennen", isOn: $autoLanguage)
         } header: {
             Text("Talen")
         } footer: {
-            Text("Veeg over de spatiebalk om van taal te wisselen. Elke taal heeft eigen woordenboek, accenten en grammaticaregels.")
+            Text("Correct merkt zelf in welke van je talen je typt en wisselt mee. Je kunt ook over de spatiebalk vegen. Elke taal heeft een eigen woordenboek, accenten en grammaticaregels.")
         }
     }
 
@@ -158,14 +160,14 @@ struct ContentView: View {
             Toggle("Autocorrectie", isOn: $autocorrect)
             Toggle("Voorstellen", isOn: $suggestions)
             Toggle("Grammaticacontrole", isOn: $grammar)
-            Toggle("Grammatica automatisch toepassen", isOn: $grammarAutoApply)
+            Toggle("Ook minder zekere grammatica", isOn: $grammarAutoApply)
                 .disabled(!grammar)
             Toggle("Automatische hoofdletters", isOn: $autoCapitalize)
             Toggle("Dubbele spatie = punt", isOn: $doubleSpacePeriod)
         } header: {
             Text("Typen")
         } footer: {
-            Text("Eén keer backspace direct na een correctie zet je eigen woord terug — en Correct onthoudt het.")
+            Text("Zekere fouten, zoals ‘hij word’ of ‘is gebeurt’, verbetert Correct zelf. Twijfelgevallen zie je oranje in de balk, tenzij je ‘Ook minder zekere grammatica’ aanzet. Eén keer backspace direct na een correctie zet je eigen woord terug — en Correct onthoudt het.")
         }
     }
 
@@ -215,7 +217,7 @@ struct ContentView: View {
         } header: {
             Text("Privacy")
         } footer: {
-            Text("Correct maakt geen internetverbinding. Spelling, grammatica en voorspellingen draaien volledig op je toestel. ‘Volledige toegang’ is alleen nodig om deze instellingen te delen en voor haptiek.")
+            Text("Correct maakt geen internetverbinding. Spelling, grammatica en voorspellingen draaien volledig op je toestel. ‘Volledige toegang’ is alleen nodig om deze instellingen te delen en voor haptiek.\n\nWoordenlijsten: OpenTaal (CC BY 3.0) en FrequencyWords, op basis van OpenSubtitles (CC BY-SA 4.0).")
         }
     }
 

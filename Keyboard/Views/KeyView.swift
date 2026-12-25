@@ -3,7 +3,7 @@ import KeyboardCore
 
 /// One key. Purely visual: all touch handling lives in `KeysView`.
 final class KeyView: UIView {
-    let spec: KeySpec
+    var spec: KeySpec
     let isNumberRow: Bool
     private let label = UILabel()
     private let icon = UIImageView()

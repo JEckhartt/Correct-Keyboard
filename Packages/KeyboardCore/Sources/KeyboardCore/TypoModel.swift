@@ -32,42 +32,120 @@ public struct KeyProximity: Sendable {
     }
 }
 
+/// What each kind of slip costs. Built once per layout and language.
+public struct TypoCosts: Sendable {
+    /// Substitutions between a…z, looked up instead of computed.
+    private let letters: [Double]
+    /// Per last letter typed, so most comparisons skip them.
+    private let sounds: [[(from: [UInt16], to: [UInt16], cost: Double)]]
+
+    /// Spellings that sound the same, so people swap them without a slip of the finger.
+    private static func soundAlikes(_ language: KeyboardLanguage?) -> [(String, String, Double)] {
+        let shared: [(String, String, Double)] = [("k", "c", 0.5), ("s", "c", 0.6), ("z", "s", 0.5), ("f", "v", 0.6), ("i", "ie", 0.6), ("kw", "qu", 0.4), ("x", "ks", 0.5)]
+        switch language {
+        case .dutch: return shared + [("d", "t", 0.4), ("dt", "t", 0.3), ("dt", "d", 0.4), ("ei", "ij", 0.4), ("ou", "au", 0.4), ("g", "ch", 0.4), ("sg", "sch", 0.4), ("sj", "ch", 0.6), ("k", "ck", 0.5), ("lik", "lijk", 0.4)]
+        case .german: return shared + [("d", "t", 0.5), ("ss", "ß", 0.2), ("ae", "ä", 0.2), ("oe", "ö", 0.2), ("ue", "ü", 0.2)]
+        case .french: return shared + [("ph", "f", 0.5), ("ai", "é", 0.7)]
+        default: return shared + [("ei", "ie", 0.4), ("ph", "f", 0.5), ("ance", "ence", 0.4), ("ant", "ent", 0.4)]
+        }
+    }
+
+    public init(proximity: KeyProximity, language: KeyboardLanguage? = nil) {
+        let az = (97...122).map { Character(UnicodeScalar($0)) }
+        letters = az.flatMap { a in az.map { proximity.substitutionCost(a, $0) } }
+        var byLetter = Array(repeating: [(from: [UInt16], to: [UInt16], cost: Double)](), count: 256)
+        for (a, b, cost) in TypoCosts.soundAlikes(language) {
+            for (x, y) in [(TypoCosts.units(a), TypoCosts.units(b)), (TypoCosts.units(b), TypoCosts.units(a))] {
+                byLetter[Int(x[x.count - 1])].append((x, y, cost))
+            }
+        }
+        sounds = byLetter
+    }
+
+    public static func units(_ word: String) -> [UInt16] { Array(word.lowercased().utf16) }
+
+    /// Reused between calls, so comparing thousands of words doesn't allocate.
+    public struct Scratch {
+        fileprivate var d = [Double](repeating: 0, count: 40 * 48)
+        public init() {}
+    }
+
+    private static func base(_ c: UInt16) -> UInt16 {
+        switch c {
+        case 0xE0...0xE5: return 97
+        case 0xE7: return 99
+        case 0xE8...0xEB: return 101
+        case 0xEC...0xEF: return 105
+        case 0xF1: return 110
+        case 0xF2...0xF6: return 111
+        case 0xF9...0xFC: return 117
+        case 0x2019: return 39
+        default: return c
+        }
+    }
+
+    @inline(__always) private func substitution(_ x: UInt16, _ y: UInt16) -> Double {
+        if x == y { return 0 }
+        let a = TypoCosts.base(x), b = TypoCosts.base(y)
+        if a == b { return 0.1 } // é vs e: nearly free
+        guard a >= 97, a <= 122, b >= 97, b <= 122 else { return 1 }
+        return letters[Int(a - 97) * 26 + Int(b - 97)]
+    }
+
+    /// Weighted Damerau-Levenshtein distance between what was typed (`a`) and a candidate (`b`).
+    /// Gives up early once every path costs more than `limit`.
+    public func distance(_ a: [UInt16], _ b: [UInt16], limit: Double = .infinity, scratch: inout Scratch) -> Double {
+        let n = a.count, m = b.count
+        if n == 0 { return Double(m) }
+        if m == 0 { return Double(n) }
+        let width = m + 1
+        if scratch.d.count < (n + 1) * width { scratch.d = Array(repeating: 0, count: (n + 1) * width * 2) }
+
+        // An accidental double tap ("helllo") is cheap to undo.
+        func deletion(_ i: Int) -> Double { i > 0 && a[i] == a[i - 1] ? 0.5 : 1 }
+        // Missing apostrophes, hyphens and double letters ("gezelig") are the most common omissions.
+        func insertion(_ j: Int) -> Double {
+            if b[j] == 39 || b[j] == 0x2019 || b[j] == 45 { return 0.15 }
+            return j > 0 && b[j] == b[j - 1] ? 0.5 : 1
+        }
+
+        return scratch.d.withUnsafeMutableBufferPointer { d -> Double in
+            d[0] = 0
+            for j in 1...m { d[j] = d[j - 1] + insertion(j - 1) }
+            var previousRow = 0.0
+            for i in 1...n {
+                let alike = a[i - 1] < 256 ? sounds[Int(a[i - 1])] : []
+                d[i * width] = d[(i - 1) * width] + deletion(i - 1)
+                var row = d[i * width]
+                for j in 1...m {
+                    var best = min(d[(i - 1) * width + j] + deletion(i - 1),
+                                   d[i * width + j - 1] + insertion(j - 1),
+                                   d[(i - 1) * width + j - 1] + substitution(a[i - 1], b[j - 1]))
+                    if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1], a[i - 1] != a[i - 2] {
+                        best = min(best, d[(i - 2) * width + j - 2] + 0.5)
+                    }
+                    for s in alike where s.from.count <= i && s.to.count <= j && s.to[s.to.count - 1] == b[j - 1] {
+                        let x = s.from.count, y = s.to.count
+                        guard (0..<x).allSatisfy({ a[i - x + $0] == s.from[$0] }), (0..<y).allSatisfy({ b[j - y + $0] == s.to[$0] }) else { continue }
+                        best = min(best, d[(i - x) * width + j - y] + s.cost)
+                    }
+                    d[i * width + j] = best
+                    row = min(row, best)
+                }
+                // Swaps look back two rows, so one expensive row isn't the end yet.
+                if row > limit, previousRow > limit { return row }
+                previousRow = row
+            }
+            return d[n * width + m]
+        }
+    }
+}
+
 public enum TypoModel {
     /// Weighted Damerau-Levenshtein distance between what was typed and a candidate.
     public static func distance(_ typed: String, _ candidate: String, proximity: KeyProximity) -> Double {
-        let a = Array(typed.lowercased()), b = Array(candidate.lowercased())
-        if a.isEmpty { return Double(b.count) }
-        if b.isEmpty { return Double(a.count) }
-
-        func deletionCost(_ i: Int) -> Double {
-            // An accidental double tap ("helllo") is cheap to undo.
-            if i > 0 && a[i] == a[i - 1] { return 0.5 }
-            return 1
-        }
-        func insertionCost(_ j: Int) -> Double {
-            // Missing apostrophes ("dont") and hyphens are the most common omissions.
-            if b[j] == "'" || b[j] == "’" || b[j] == "-" { return 0.15 }
-            return 1
-        }
-
-        var d = Array(repeating: Array(repeating: 0.0, count: b.count + 1), count: a.count + 1)
-        for i in 1...a.count { d[i][0] = d[i - 1][0] + deletionCost(i - 1) }
-        for j in 1...b.count { d[0][j] = d[0][j - 1] + insertionCost(j - 1) }
-
-        for i in 1...a.count {
-            for j in 1...b.count {
-                var best = min(
-                    d[i - 1][j] + deletionCost(i - 1),
-                    d[i][j - 1] + insertionCost(j - 1),
-                    d[i - 1][j - 1] + proximity.substitutionCost(a[i - 1], b[j - 1])
-                )
-                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
-                    best = min(best, d[i - 2][j - 2] + 0.6)
-                }
-                d[i][j] = best
-            }
-        }
-        return d[a.count][b.count]
+        var scratch = TypoCosts.Scratch()
+        return TypoCosts(proximity: proximity).distance(TypoCosts.units(typed), TypoCosts.units(candidate), scratch: &scratch)
     }
 
     public struct Candidate: Equatable, Sendable {

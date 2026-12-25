@@ -80,7 +80,7 @@ final class SettingsPanelView: UIView {
         toggle("Autocorrectie", settings.autocorrect) { [unowned self] in settings.autocorrect = $0 }
         toggle("Voorstellen", settings.suggestions) { [unowned self] in settings.suggestions = $0 }
         toggle("Grammaticacontrole", settings.grammar) { [unowned self] in settings.grammar = $0 }
-        toggle("Grammatica automatisch toepassen", settings.grammarAutoApply) { [unowned self] in settings.grammarAutoApply = $0 }
+        toggle("Ook minder zekere grammatica", settings.grammarAutoApply) { [unowned self] in settings.grammarAutoApply = $0 }
         toggle("Automatische hoofdletters", settings.autoCapitalize) { [unowned self] in settings.autoCapitalize = $0 }
         toggle("Dubbele spatie = punt", settings.doubleSpacePeriod) { [unowned self] in settings.doubleSpacePeriod = $0 }
 
@@ -102,6 +102,8 @@ final class SettingsPanelView: UIView {
                 settings.languages = list
             }
         }
+
+        toggle("Taal zelf herkennen", settings.autoLanguage) { [unowned self] in settings.autoLanguage = $0 }
 
         section("Feedback")
         toggle("Haptiek", settings.haptics) { [unowned self] in settings.haptics = $0 }

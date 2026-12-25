@@ -67,7 +67,7 @@ final class TypoModelTests: XCTestCase {
     }
 
     func testTransposition() {
-        XCTAssertEqual(TypoModel.distance("teh", "the", proximity: p), 0.6, accuracy: 0.001)
+        XCTAssertEqual(TypoModel.distance("teh", "the", proximity: p), 0.5, accuracy: 0.001)
     }
 }
 
@@ -157,32 +157,42 @@ final class SuggestionEngineTests: XCTestCase {
 final class GrammarTests: XCTestCase {
     let g = GrammarChecker()
 
+    /// The text after applying whatever the checker finds at the end of it.
+    private func fixed(_ text: String, separator: String = " ") -> String? {
+        g.check(text, separator: separator, language: .dutch).map { text.dropLast($0.original.count) + $0.replacement }
+    }
+
     func testDutchIkWordt() {
-        let fix = g.check("Ik wordt", language: .dutch)
-        XCTAssertEqual(fix?.original, "Ik wordt")
-        XCTAssertEqual(fix?.replacement, "Ik word")
+        XCTAssertEqual(fixed("Ik wordt"), "Ik word")
+        XCTAssertNil(fixed("ik word"))
     }
 
     func testDutchHijWord() {
-        XCTAssertEqual(g.check("jij word", language: .dutch)?.replacement, "jij wordt")
-        XCTAssertEqual(g.check("Morgen hij word ziek", language: .dutch)?.replacement, "hij wordt ziek")
-        XCTAssertNil(g.check("Dat vind ik", language: .dutch)) // fronted object: correct
-        XCTAssertNil(g.check("hij word", language: .dutch))    // wait for the next word
-        XCTAssertNil(g.check("hij wordt", language: .dutch))
-        XCTAssertNil(g.check("ik word", language: .dutch))
+        XCTAssertEqual(fixed("jij word"), "jij wordt")
+        XCTAssertEqual(fixed("hij word"), "hij wordt")
+        XCTAssertEqual(fixed("Ik denk dat zij word gebeld"), "Ik denk dat zij wordt gebeld")
+        XCTAssertNil(fixed("als ik ze vind dan"))                           // "ik" governs it
+        XCTAssertEqual(fixed("dat word ziek"), "dat wordt ziek")
+        XCTAssertNil(fixed("Dat vind ik"))                                  // fronted object: correct
+        XCTAssertNil(fixed("dat vind"))                                     // wait for the next word
+        XCTAssertNil(fixed("hij wordt"))
     }
 
     func testDutchInversion() {
-        XCTAssertEqual(g.check("Wordt jij", language: .dutch)?.replacement, "Word jij")
-        XCTAssertNil(g.check("Wordt je", language: .dutch)) // "Wordt je auto..." is correct
+        XCTAssertEqual(fixed("Wordt jij"), "Word jij")
+        XCTAssertNil(fixed("Wordt je"))                                     // "Wordt je auto..." is correct
+        XCTAssertEqual(fixed("Wat vindt je ervan"), "Wat vind je ervan")
+        XCTAssertNil(fixed("Wat vindt je moeder"))
+        XCTAssertNil(fixed("Wat weerhoudt je ervan"))
     }
 
     func testDutchParticiple() {
-        XCTAssertEqual(g.check("het is gebeurt", language: .dutch)?.replacement, "gebeurd")
+        XCTAssertEqual(fixed("het is gebeurt"), "het is gebeurd")
+        XCTAssertNil(fixed("Zijn moeder vertelt"))                          // his mother, not "are told"
     }
 
     func testDutchComparative() {
-        XCTAssertEqual(g.check("hij is groter als", language: .dutch)?.replacement, "dan")
+        XCTAssertEqual(fixed("hij is groter als"), "hij is groter dan")
     }
 
     func testDutchHun() {

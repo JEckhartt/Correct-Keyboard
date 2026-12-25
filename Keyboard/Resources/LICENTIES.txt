@@ -1,0 +1,14 @@
+Herkomst van de woordenlijsten in deze map
+
+words-nl.txt
+  Welke woorden bestaan, en bekende spelfouten met hun verbetering:
+  OpenTaal, https://github.com/OpenTaal/opentaal-wordlist
+  (c) OpenTaal e.a., Revised BSD License en/of CC BY 3.0. Hier bewerkt.
+
+words-nl.txt, words-en.txt, words-de.txt, words-fr.txt
+  Hoe vaak woorden voorkomen:
+  FrequencyWords door Hermit Dave, https://github.com/hermitdave/FrequencyWords,
+  op basis van OpenSubtitles 2018. Inhoud: CC BY-SA 4.0. Hier bewerkt.
+
+De bestanden words-*.txt worden daarom verspreid onder CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/).

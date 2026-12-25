@@ -46,7 +46,12 @@ public struct SuggestionResult: Equatable, Sendable {
 public final class SuggestionEngine {
     public let spell: SpellProvider
     public let lexicon: UserLexicon
+    /// How common words are. Loaded in the background, so it may still be empty for a moment.
+    public var lists: [KeyboardLanguage: WordList] = [:]
+    /// Every language the user types in. A word that exists in one of the others is probably meant.
+    public var languages: [KeyboardLanguage] = []
     private var proximityCache: [LayoutStyle: KeyProximity] = [:]
+    private var costsCache: [KeyboardLanguage: TypoCosts] = [:]
 
     public init(spell: SpellProvider, lexicon: UserLexicon) {
         self.spell = spell
@@ -60,12 +65,27 @@ public final class SuggestionEngine {
         return p
     }
 
+    private func costs(for language: KeyboardLanguage) -> TypoCosts {
+        if let cached = costsCache[language] { return cached }
+        let costs = TypoCosts(proximity: proximity(for: language), language: language)
+        costsCache[language] = costs
+        return costs
+    }
+
     public func isKnown(_ word: String, language: KeyboardLanguage) -> Bool {
-        lexicon.isLearned(word) || spell.isKnown(word, language: language)
+        lexicon.isLearned(word) || isVouchedFor(word, language: language)
+    }
+
+    /// Our own dictionary decides where we have one: iOS accepts any two words glued together,
+    /// so "weekent" (week + ent) and "burgermeester" pass there.
+    private func isVouchedFor(_ word: String, language: KeyboardLanguage) -> Bool {
+        if let list = lists[language], list.isDictionary, list.entry(ignoringCapital: word)?.verified == true { return true }
+        return spell.isKnown(word, language: language)
     }
 
     /// The word that should replace `word` when the user ends it, or nil to keep it.
-    public func autocorrection(for word: String, language: KeyboardLanguage) -> String? {
+    /// `startsSentence`: whether a capital may just be the start of a sentence instead of a name.
+    public func autocorrection(for word: String, language: KeyboardLanguage, startsSentence: Bool = true) -> String? {
         guard !word.isEmpty else { return nil }
         // Kept once by undoing a correction: hands off, also for the fixed list.
         guard !lexicon.isTaught(word) else { return nil }
@@ -73,6 +93,10 @@ public final class SuggestionEngine {
             return fix
         }
         guard shouldConsiderCorrecting(word) else { return nil }
+        if let list = lists[language] {
+            guard !lexicon.isLearned(word) else { return nil }
+            return correction(of: word, language: language, list: list, startsSentence: startsSentence)
+        }
         guard !isKnown(word, language: language) else { return nil }
 
         let ranked = rankedGuesses(for: word, language: language)
@@ -95,7 +119,7 @@ public final class SuggestionEngine {
             return predictions(for: context, language: language)
         }
 
-        let correction = autocorrect ? autocorrection(for: word, language: language) : nil
+        let correction = autocorrect ? autocorrection(for: word, language: language, startsSentence: context.isSentenceStart) : nil
         let known = isKnown(word, language: language)
         let lowerWord = word.lowercased()
 
@@ -127,6 +151,86 @@ public final class SuggestionEngine {
         return SuggestionResult(slots: slots, autocorrection: correction)
     }
 
+    // MARK: - Weighing typos against how common words are
+
+    struct Weighed {
+        let word: String
+        let cost: Double
+        let level: Int
+        /// Lower is better: a slip has to be likely, but a common word is meant more often than a rare one.
+        var total: Double { cost - SuggestionEngine.commonness * Double(level) }
+    }
+
+    /// Ten times as common makes up for a quarter of a typo.
+    static let commonness = 0.038
+    /// How much better a correction must be than leaving slang or a foreign word alone.
+    static let benefitOfTheDoubt = 0.35
+
+    /// Words the user may have meant, best first.
+    func weighed(_ word: String, language: KeyboardLanguage, list: WordList) -> [Weighed] {
+        let limit = TypoModel.maxAutocorrectCost(forLength: word.count) + 0.4
+        var result = list.matches(for: word, model: costs(for: language), maxCost: limit).filter { $0.cost > 0 || $0.word.lowercased() != $0.word }.compactMap { match -> Weighed? in
+            // Outside our own dictionary the list also holds common typos: let iOS vouch.
+            guard match.entry.verified || spell.isKnown(match.word, language: language) else { return nil }
+            let own = min(8, 2 * log2(1 + Double(lexicon.frequency(match.word))))
+            return Weighed(word: match.word, cost: match.cost, level: match.entry.level + Int(own))
+        }
+        result.sort { $0.total < $1.total }
+        return result
+    }
+
+    private func correction(of word: String, language: KeyboardLanguage, list: WordList, startsSentence: Bool) -> String? {
+        let entry = list.entry(ignoringCapital: word)
+        guard entry?.verified != true else { return nil }
+        if let right = entry?.correction { return casedCandidate(typed: word, candidate: right) }
+        let iosKnows = spell.isKnown(word, language: language)
+        guard list.isDictionary || !iosKnows else { return nil }
+
+        // Reasons to think it was meant after all.
+        var meant: Int?
+        if let entry { meant = entry.level }
+        if iosKnows { meant = max(meant ?? 0, 6) }
+        for other in languages where other != language {
+            guard let foreign = lists[other]?.entry(ignoringCapital: word), foreign.verified || spell.isKnown(word, language: other) else { continue }
+            meant = max(meant ?? 0, foreign.level - 10)
+        }
+
+        let isName = !startsSentence && language != .german && word.first?.isUppercase == true
+        let ranked = weighed(word, language: language, list: list)
+            .filter { !isName || $0.word.first?.isUppercase == true }
+        guard let best = ranked.first else { return nil }
+        // Two equally good options: don't guess, let the user pick from the bar. Except for d/t/dt:
+        // there the grammar has the last word.
+        let ending = CharacterSet(charactersIn: "dt")
+        let rival = ranked.dropFirst().first {
+            $0.word.lowercased().trimmingCharacters(in: ending) != best.word.lowercased().trimmingCharacters(in: ending)
+        }
+        let lead = rival.map { $0.total - best.total } ?? 1
+        guard lead >= 0.08 else { return nil }
+
+        var limit = TypoModel.maxAutocorrectCost(forLength: word.count)
+        // "nit", "wrm": one letter short of a very common word, with nothing else close.
+        if word.count == 3, best.level >= 34, lead >= 0.2 { limit = 1 }
+        // A capital at the start of a sentence can hide a name: be stricter.
+        if startsSentence, word.first?.isUppercase == true { limit *= 0.8 }
+        guard best.cost <= limit, best.level >= (word.count >= 7 ? 10 : 14) else { return nil }
+        // Never take an accent away: "Eén" is right.
+        guard best.cost > 0.11 || SuggestionEngine.accents(best.word) >= SuggestionEngine.accents(word) else { return nil }
+
+        if let meant {
+            // "mischien" is common too, but "misschien" is that much more common that it's a mistake.
+            // Forgotten accents ("ideeen") are always one.
+            let gap = best.level - meant
+            let isMisspelling = best.cost <= 0.11 || best.cost <= 0.6 && word.count >= 6 && gap >= 7 || best.cost <= 1.05 && word.count >= 8 && gap >= 13
+            if !isMisspelling, best.total + SuggestionEngine.benefitOfTheDoubt > -SuggestionEngine.commonness * Double(meant) { return nil }
+        }
+
+        let corrected = casedCandidate(typed: word, candidate: best.word)
+        return corrected == word ? nil : corrected
+    }
+
+    private static func accents(_ word: String) -> Int { word.unicodeScalars.filter { $0.value > 127 && $0.value != 0x2019 }.count }
+
     // MARK: - Helpers
 
     private func predictions(for context: TextContext, language: KeyboardLanguage) -> SuggestionResult {
@@ -148,6 +252,16 @@ public final class SuggestionEngine {
 
     private func completions(for word: String, language: KeyboardLanguage) -> [String] {
         let learned = lexicon.completions(prefix: word, limit: 3)
+        if let list = lists[language] {
+            // iOS returns completions alphabetically; ours start with the most common word.
+            var found = list.completions(of: word, limit: 6)
+            if word.first?.isUppercase == true { found += list.completions(of: word.lowercased(), limit: 6) }
+            let ranked = found
+                .filter { $0.entry.verified || ($0.entry.correction == nil && spell.isKnown($0.word, language: language)) }
+                .sorted { $0.entry.level + 2 * lexicon.frequency($0.word) > $1.entry.level + 2 * lexicon.frequency($1.word) }
+                .map(\.word)
+            return unique(learned + ranked).map { casedCandidate(typed: word, candidate: $0) }
+        }
         let dictionary = spell.completions(for: word, language: language).prefix(12)
         // Prefer dictionary words the user actually uses.
         let ranked = dictionary.enumerated().sorted { lhs, rhs in
@@ -159,6 +273,9 @@ public final class SuggestionEngine {
     }
 
     private func rankedGuesses(for word: String, language: KeyboardLanguage) -> [TypoModel.Candidate] {
+        if let list = lists[language] {
+            return weighed(word, language: language, list: list).prefix(4).map { TypoModel.Candidate(word: $0.word, cost: $0.total) }
+        }
         let guesses = spell.guesses(for: word, language: language).filter { !$0.contains(" ") || $0.count <= word.count + 2 }
         return TypoModel.rank(typed: word,
                               candidates: guesses,

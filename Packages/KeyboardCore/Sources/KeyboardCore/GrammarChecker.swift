@@ -28,17 +28,25 @@ public struct GrammarChecker: Sendable {
     struct Token {
         let raw: String     // as typed, including trailing punctuation
         let word: String    // lowercased, punctuation stripped
-        var endsClause: Bool { raw.last.map { ",;:.!?".contains($0) } ?? false }
+        /// Punctuation at the end, also inside a closing quote or bracket.
+        private var mark: Character? { raw.last { !"\"”’')»".contains($0) } }
+        var endsClause: Bool { mark.map { ",;:.!?…".contains($0) } ?? false || closesQuote }
+        private var closesQuote: Bool {
+            guard let first = raw.first, let last = raw.last else { return false }
+            return raw.count > 1 && "\"”".contains(last) && !"\"“„".contains(first)
+        }
+        var endsSentence: Bool { mark.map { ".!?…".contains($0) } ?? false }
     }
 
-    /// `text` is everything before the separator the user just typed.
-    public func check(_ text: String, language: KeyboardLanguage) -> GrammarFix? {
+    /// `text` is everything before the `separator` the user just typed.
+    public func check(_ text: String, separator: String = " ", language: KeyboardLanguage) -> GrammarFix? {
+        if language == .dutch, let fix = dutchEndings(text, separator: separator) { return fix }
         let tokens = tail(of: text, count: 6)
         guard let last = tokens.last, !last.word.isEmpty, !last.endsClause else { return nil }
 
         let rules: [([Token]) -> GrammarFix?]
         switch language {
-        case .dutch: rules = [dutchDT, dutchParticiple, dutchComparative, dutchHun]
+        case .dutch: rules = [dutchComparative, dutchHun]
         case .english: rules = [englishArticle, englishCouldOf, englishThen, englishYourWelcome]
         case .german: rules = [germanSeid, germanComparative]
         case .french: rules = [frenchElision]
@@ -83,84 +91,31 @@ public struct GrammarChecker: Sendable {
     }
 
     private func startsSentence(_ tokens: [Token], at index: Int) -> Bool {
-        index == 0 || tokens[index - 1].raw.last.map { ".!?".contains($0) } == true
+        index == 0 || tokens[index - 1].endsSentence
     }
 
     // MARK: - Dutch
 
-    static let dutchDStems: Set<String> = [
-        "word", "vind", "houd", "antwoord", "beantwoord", "rijd", "bied", "verbied", "aanbied", "raad",
-        "meld", "zend", "verzend", "wend", "bind", "verbind", "leid", "verleid", "bereid", "lijd",
-        "glijd", "mijd", "vermijd", "snijd", "strijd", "land", "brand", "red", "laad", "kleed",
-        "verbreed", "duld", "scheid", "beleid", "ontbind", "overschrijd", "bevind", "onderhoud"
-    ]
-    /// Of those, the ones that are only ever a verb. The others are also nouns, adjectives or
-    /// participles: "je antwoord", "het land is", "ben je bereid", "heb je beantwoord".
-    static let dutchVerbOnlyStems = dutchDStems.subtracting([
-        "antwoord", "beantwoord", "raad", "bereid", "strijd", "land", "brand", "kleed", "beleid", "onderhoud",
-        "verleid", "verbreed"
-    ])
-    /// Always the subject, so "jij word" is wrong on its own.
-    static let dutchSureSubjects: Set<String> = ["jij", "je", "u", "men"]
-    /// Could be a fronted object: "Dat vind ik leuk" is correct, so wait for the next word.
-    static let dutchMaybeSubjects: Set<String> = ["hij", "zij", "ze", "het", "dat", "die", "wie", "er", "dit"]
-    static let dutchInvertedSubjects: Set<String> = ["ik", "jij", "je", "we", "wij", "u", "jullie", "ze", "zij", "hij"]
+    private func dutchEndings(_ text: String, separator: String) -> GrammarFix? {
+        // Only the sentence being typed.
+        let all = tail(of: text, count: 14)
+        let begin = all.dropLast().lastIndex(where: \.endsSentence).map { $0 + 1 } ?? 0
+        let tokens = Array(all[begin...])
+        guard let last = tokens.last, !last.word.isEmpty, !last.endsClause else { return nil }
+        let closing = separator.last.map { ".!?,;:\n".contains($0) } ?? false
+        guard let verdict = DutchVerbEndings(tokens: tokens, closing: closing).check() else { return nil }
 
-    static let dutchClauseOpeners: Set<String> = ["dat", "als", "omdat", "of", "en", "maar", "want", "wat", "die", "toen", "terwijl", "zodat", "hoe", "waar", "wanneer"]
-    static let dutchPrepositions: Set<String> = ["voor", "bij", "met", "van", "aan", "op", "over", "naar", "tegen", "door", "zonder", "achter", "in", "om", "tussen"]
-
-    /// Whether the word at `index` is an object, so the verb after it belongs to "ik":
-    /// "als ik je vind", "wat ik ze bied", "van je houd ik".
-    private func belongsToIk(_ tokens: [Token], at index: Int) -> Bool {
-        guard index > 0 else { return false }
-        if GrammarChecker.dutchPrepositions.contains(tokens[index - 1].word) { return true }
-        for token in tokens[..<index].reversed() {
-            if token.endsClause || GrammarChecker.dutchClauseOpeners.contains(token.word) { return false }
-            if token.word == "ik" { return true }
-        }
-        return false
-    }
-
-    private func dutchDT(_ tokens: [Token]) -> GrammarFix? {
-        guard let (a, b) = pair(tokens) else { return nil }
-        // "ik wordt" → "ik word"
-        if a.word == "ik", b.word.hasSuffix("dt"), GrammarChecker.dutchDStems.contains(String(b.word.dropLast())) {
-            return fix(tokens, last: 2, with: [a.raw, String(b.raw.dropLast())], "Na 'ik' geen -t: ik \(b.word.dropLast())")
-        }
-        // "jij word" → "jij wordt"
-        if GrammarChecker.dutchSureSubjects.contains(a.word), GrammarChecker.dutchVerbOnlyStems.contains(b.word),
-           !belongsToIk(tokens, at: tokens.count - 2) {
-            return fix(tokens, last: 2, with: [a.raw, b.raw + "t"], "Stam + t: \(a.word) \(b.word)t")
-        }
-        // "hij word ziek" → "hij wordt ziek", but leave "dat vind ik" alone.
-        if tokens.count >= 3 {
-            let s = tokens[tokens.count - 3]
-            if !s.endsClause, GrammarChecker.dutchMaybeSubjects.contains(s.word),
-               GrammarChecker.dutchVerbOnlyStems.contains(a.word), !GrammarChecker.dutchInvertedSubjects.contains(b.word),
-               !belongsToIk(tokens, at: tokens.count - 3) {
-                return fix(tokens, last: 3, with: [s.raw, a.raw + "t", b.raw], "Stam + t: \(s.word) \(a.word)t")
-            }
-        }
-        // "wordt jij" → "word jij" (inversion drops the t)
-        if b.word == "jij", a.word.hasSuffix("dt"), GrammarChecker.dutchDStems.contains(String(a.word.dropLast())) {
-            return fix(tokens, last: 2, with: [String(a.raw.dropLast()), b.raw], "Bij inversie met 'jij' valt de -t weg")
-        }
-        return nil
-    }
-
-    static let dutchAuxiliaries: Set<String> = ["is", "ben", "bent", "zijn", "was", "waren", "heb", "hebt", "heeft", "hebben", "had", "hadden", "werd", "werden", "wordt"]
-    static let dutchParticiples: [String: String] = [
-        "gebeurt": "gebeurd", "verandert": "veranderd", "verbetert": "verbeterd", "geleert": "geleerd",
-        "gehoort": "gehoord", "verhuist": "verhuisd", "geantwoordt": "geantwoord", "beantwoordt": "beantwoord",
-        "overleeft": "overleefd", "verdient": "verdiend", "gevoelt": "gevoeld", "gespeelt": "gespeeld",
-        "gebelt": "gebeld", "gewoont": "gewoond", "gedeelt": "gedeeld"
-    ]
-
-    private func dutchParticiple(_ tokens: [Token]) -> GrammarFix? {
-        guard let (a, b) = pair(tokens), GrammarChecker.dutchAuxiliaries.contains(a.word),
-              let right = GrammarChecker.dutchParticiples[b.word], right != b.word else { return nil }
-        // "het is verandert" → "het is veranderd"
-        return fix(tokens, last: 1, with: [Casing.apply(from: b.raw, to: right)], "Voltooid deelwoord: \(right)")
+        let wrong = tokens[verdict.index]
+        let count = tokens.count - verdict.index
+        // Keeps capitals and anything around the word, like a quote.
+        guard let range = wrong.raw.range(of: wrong.word, options: .caseInsensitive) else { return nil }
+        let right = wrong.raw.replacingCharacters(in: range, with: Casing.apply(from: String(wrong.raw[range]), to: verdict.word))
+        let rest = tokens.suffix(count - 1).map(\.raw)
+        let fix = GrammarFix(original: ([wrong.raw] + rest).joined(separator: " "),
+                             replacement: ([right] + rest).joined(separator: " "),
+                             message: verdict.message,
+                             autoApply: verdict.certainty == .sure)
+        return text.hasSuffix(fix.original) ? fix : nil
     }
 
     static let dutchComparatives: Set<String> = [
@@ -276,7 +231,8 @@ public struct GrammarChecker: Sendable {
     static let allowedRepeats: [KeyboardLanguage: Set<String>] = [
         // Often right: "als je je …", "als u u aanmeldt", "dat zijn zijn ouders", "als het het doet".
         .dutch: ["dat", "die", "heel", "hele", "erg", "veel", "zo", "ha", "nee", "ja", "bla",
-                 "je", "ze", "het", "jullie", "zijn", "haar", "was", "wat"],
+                 "je", "ze", "het", "jullie", "zijn", "haar", "was", "wat",
+                 "zeer", "nooit", "om", "op", "in", "aan", "uit", "over", "voor", "door"],
         .english: ["had", "that", "very", "so", "ha", "no", "yes", "is", "do", "bye", "really"],
         .german: ["die", "das", "der", "sie", "ihr", "sehr", "so", "ha", "nein", "ja"],
         .french: ["nous", "vous", "très", "si", "ha", "non", "oui"]
@@ -284,6 +240,8 @@ public struct GrammarChecker: Sendable {
 
     private func repeatedWord(_ tokens: [Token], language: KeyboardLanguage) -> GrammarFix? {
         guard let (a, b) = pair(tokens), a.word == b.word, a.word.count > 1,
+              // "van Van Gogh": a name.
+              a.raw.first?.isUppercase == true || b.raw.first?.isUppercase != true,
               !(GrammarChecker.allowedRepeats[language]?.contains(a.word) ?? false) else { return nil }
         let message: String
         switch language {
