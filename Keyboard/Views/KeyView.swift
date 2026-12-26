@@ -86,10 +86,10 @@ final class KeyView: UIView {
         } else if isActive || isPrimaryAction {
             base = theme.accent
         } else {
-            base = isFunctionKey ? theme.functionKey : theme.key
+            base = isFunctionKey ? theme.functionKey : (isNumberRow ? theme.numberKey : theme.key)
         }
         backgroundColor = base
-        let fg = highlighted ? theme.onAccent : (isFunctionKey ? theme.functionLabel : theme.label)
+        let fg = highlighted ? theme.onAccent : (isFunctionKey ? theme.functionLabel : (isNumberRow ? theme.numberLabel : theme.label))
         label.textColor = fg
         icon.tintColor = fg
         hintLabel.textColor = highlighted ? theme.onAccent : theme.functionLabel

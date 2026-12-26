@@ -560,6 +560,37 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertGreaterThan(alpha(vc.view.backgroundColor), 0)
     }
 
+    private func luminance(_ color: UIColor) -> CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: nil)
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    private func contrast(_ a: UIColor, _ b: UIColor) -> CGFloat {
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    /// Bluish keys clashed with iOS's plain grey background, and shift, 123 and return (1.02 against it) vanished.
+    func testKeysAreNeutralAndStandOutFromIOSBackground() {
+        // Dark as measured on an iPhone (#222222); light is iOS's usual keyboard grey.
+        for (theme, background) in [(Theme.dark, UIColor(white: 0x22 / 255, alpha: 1)), (Theme.light, UIColor(red: 0.82, green: 0.83, blue: 0.85, alpha: 1))] {
+            for color in [theme.key, theme.functionKey, theme.numberKey, theme.label, theme.functionLabel, theme.numberLabel, theme.secondaryLabel] {
+                var saturation: CGFloat = 1
+                color.getHue(nil, saturation: &saturation, brightness: nil, alpha: nil)
+                XCTAssertEqual(saturation, 0, accuracy: 0.01)
+            }
+            XCTAssertGreaterThan(contrast(theme.functionKey, background), 1.2)
+            XCTAssertGreaterThan(contrast(theme.key, background), 1.4)
+            XCTAssertGreaterThan(contrast(theme.key, background), contrast(theme.numberKey, background), "The number row should be calmer than the letters")
+            for (text, key) in [(theme.label, theme.key), (theme.functionLabel, theme.functionKey), (theme.numberLabel, theme.numberKey),
+                                (theme.onAccent, theme.accent), (theme.secondaryLabel, background)] {
+                XCTAssertGreaterThan(contrast(text, key), 4.5)
+            }
+        }
+    }
+
     func testPressedLetterShowsAboveTheFinger() throws {
         let vc = makeKeyboard()
         let key = try keyView("g", in: vc)
