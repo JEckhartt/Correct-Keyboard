@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   core-tests:
@@ -53,7 +54,7 @@ jobs:
 
   ipa:
     name: Unsigned IPA + download link
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     needs: [core-tests, ios-build]
     runs-on: macos-15
     permissions:
