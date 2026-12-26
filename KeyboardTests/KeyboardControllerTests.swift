@@ -458,6 +458,7 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(vc.testLexicon.taughtWords, [])
         try tapDone(vc)
         proxy.text = ""
+        vc.textDidChange(nil)                      // iOS reports an emptied field, which brings back the capital
         type("dont ", in: vc)
         XCTAssertEqual(proxy.text, "Don't ", "Forgotten, so corrected again")
     }
