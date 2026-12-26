@@ -437,6 +437,31 @@ final class KeyboardControllerTests: XCTestCase {
         XCTAssertEqual(again.testLayout.rows.count, 5)
     }
 
+    func testLearnedWordsCanBeSeenAndForgotten() throws {
+        preset { $0.languages = [.english] }
+        let vc = makeKeyboard()
+        func rows() -> [UIButton] {
+            views(UIButton.self, in: vc.testSettingsPanel).filter { $0.accessibilityLabel?.hasPrefix("Vergeet ") == true }
+        }
+        vc.keysViewOpenSettings(vc.testKeysView)
+        XCTAssertEqual(rows().count, 0)
+        try tapDone(vc)
+
+        type("dont ", in: vc)
+        backspace(vc)                              // "no, I mean dont"
+        XCTAssertEqual(proxy.text, "Dont")
+        vc.keysViewOpenSettings(vc.testKeysView)
+        XCTAssertEqual(rows().map(\.accessibilityLabel), ["Vergeet dont"])
+
+        rows()[0].sendActions(for: .touchUpInside)
+        XCTAssertEqual(rows().count, 0)
+        XCTAssertEqual(vc.testLexicon.taughtWords, [])
+        try tapDone(vc)
+        proxy.text = ""
+        type("dont ", in: vc)
+        XCTAssertEqual(proxy.text, "Don't ", "Forgotten, so corrected again")
+    }
+
     func testLastLanguageCannotBeSwitchedOff() throws {
         preset { $0.languages = [.dutch] }
         let vc = makeKeyboard()

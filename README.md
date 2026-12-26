@@ -10,7 +10,7 @@ en zonder dikke balk bovenaan.
 |---|---|
 | **Autocorrectie** | Weegt elke mogelijke tikfout tegen hoe vaak een woord voorkomt: `neit` → `niet`, `gezelig` → `gezellig`, `ideeen` → `ideeën`. Met een eigen Nederlands woordenboek (OpenTaal, 415.000 woorden) naast dat van iOS. Twijfelgevallen worden níet gecorrigeerd. |
 | **Taal herkennen** | Typ je Nederlands terwijl de spatiebalk op Engels staat, dan merkt Correct dat na een paar woorden en wisselt mee. Woorden uit je andere talen blijven staan. Uit te zetten. |
-| **Ongedaan maken** | Eén backspace direct na een correctie zet je eigen woord terug, en Correct onthoudt het. Zet je de cursor midden in een bestaand woord, dan blijft Correct eraf. |
+| **Ongedaan maken** | Eén backspace direct na een correctie zet je eigen woord terug, en Correct onthoudt het. Geleerde woorden bekijk en wis je in het toetsenbord zelf (emoji-toets ingedrukt houden); ze worden nergens mee gedeeld. Zet je de cursor midden in een bestaand woord, dan blijft Correct eraf. |
 | **Voorstellen** | Woordaanvullingen, correcties, emoji-tips (`fiets` → 🚲) en voorspellingen van het volgende woord die het toetsenbord van jóu leert (lokaal). |
 | **d, t of dt** | Onderdeel van de autocorrectie, volledig op het toestel, voor ruim 1.000 Nederlandse werkwoorden: `ik wordt`, `hij vind`, `mijn moeder vind`, `wat vindt je ervan`, `het gebeurd vaak`, `is gebeurt`, `hij heb`. Kijkt naar de zin tot nu toe en verandert alleen wat zeker fout is; bij twijfel gebeurt er niets. |
 | **Top bar** | Standaard een smalle strook van 30 pt (Apple: ~45). Of helemaal weg: dan staat de correctie op de spatiebalk (`→ hallo`). |

@@ -212,7 +212,7 @@ struct ContentView: View {
         } header: {
             Text("Privacy")
         } footer: {
-            Text("Correct maakt geen internetverbinding. Spelling en voorspellingen draaien volledig op je toestel. ‘Volledige toegang’ is alleen nodig om deze instellingen te delen en voor haptiek.\n\nWoordenlijsten: OpenTaal (CC BY 3.0) en FrequencyWords, op basis van OpenSubtitles (CC BY-SA 4.0).")
+            Text("Eén geleerd woord bekijken of wissen kan in het toetsenbord zelf: houd de emoji-toets ingedrukt en scrol naar ‘Geleerde woorden’.\n\nCorrect maakt geen internetverbinding. Spelling en voorspellingen draaien volledig op je toestel. ‘Volledige toegang’ is alleen nodig om deze instellingen te delen en voor haptiek.\n\nWoordenlijsten: OpenTaal (CC BY 3.0) en FrequencyWords, op basis van OpenSubtitles (CC BY-SA 4.0).")
         }
     }
 

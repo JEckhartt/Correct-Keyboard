@@ -35,6 +35,29 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(lexicon.completions(prefix: "mor"), ["morgen"])
     }
 
+    func testListsTheWordsTheUserKept() {
+        let lexicon = UserLexicon()
+        lexicon.learn("goesting")
+        lexicon.learn("Eckhartt")
+        lexicon.learn("Gwn", startsSentence: true)      // the capital only comes from the sentence
+        for _ in 0..<5 { lexicon.record(word: "fiets", previous: "de") }
+        XCTAssertEqual(lexicon.taughtWords, ["Eckhartt", "goesting", "gwn"], "Only what the user put back, in alphabetical order")
+    }
+
+    func testForgettingAWordRemovesEveryTrace() {
+        let e = engine()
+        e.lexicon.learn("hsllo")
+        for _ in 0..<3 { e.lexicon.record(word: "hsllo", previous: "oh") }
+        XCTAssertNil(e.autocorrection(for: "hsllo", language: .dutch))
+        XCTAssertEqual(e.lexicon.predictions(after: "oh"), ["hsllo"])
+
+        e.lexicon.forget("hsllo")
+        XCTAssertEqual(e.lexicon.taughtWords, [])
+        XCTAssertEqual(e.autocorrection(for: "hsllo", language: .dutch), "hallo")
+        XCTAssertEqual(e.lexicon.predictions(after: "oh"), [])
+        XCTAssertEqual(e.lexicon.completions(prefix: "hsl"), [])
+    }
+
     func testSpellingSurvivesSavingAndOldFilesStillLoad() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         let lexicon = UserLexicon(storageURL: url)

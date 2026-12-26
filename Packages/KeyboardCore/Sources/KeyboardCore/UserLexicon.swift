@@ -77,17 +77,29 @@ public final class UserLexicon {
 
     private func spelled(_ key: String) -> String { data.spellings[key] ?? key }
 
+    /// The words the user explicitly kept, for showing them: alphabetical, as they write them.
+    public var taughtWords: [String] {
+        data.learned.map(spelled).sorted { $0.lowercased() < $1.lowercased() }
+    }
+
     /// The user explicitly kept this word: never autocorrect it again.
-    public func learn(_ word: String) {
-        data.learned.insert(UserLexicon.key(word))
+    public func learn(_ word: String, startsSentence: Bool = false) {
+        let key = UserLexicon.key(word)
+        data.learned.insert(key)
+        noteSpelling(of: word, key: key, startsClause: startsSentence)
         dirty = true
     }
 
+    /// As if the word was never typed: it can be corrected again and is no longer proposed.
     public func forget(_ word: String) {
         let w = UserLexicon.key(word)
         data.learned.remove(w)
         data.counts.removeValue(forKey: w)
         data.spellings.removeValue(forKey: w)
+        data.bigrams.removeValue(forKey: w)
+        for (previous, followers) in data.bigrams where followers[w] != nil {
+            data.bigrams[previous]?.removeValue(forKey: w)
+        }
         dirty = true
     }
 

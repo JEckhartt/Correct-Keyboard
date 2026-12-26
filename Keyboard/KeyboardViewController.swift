@@ -558,7 +558,7 @@ final class KeyboardViewController: UIInputViewController {
             // Undo the correction: the user meant what they typed.
             for _ in 0..<(last.replacement.count + last.separator.count) { proxy.deleteBackward() }
             proxy.insertText(last.original)
-            if last.isVerbEnding { keptVerbs.insert(last.original.lowercased()) } else { lexicon.learn(last.original) }
+            if last.isVerbEnding { keptVerbs.insert(last.original.lowercased()) } else { lexicon.learn(last.original, startsSentence: cursorContext.isSentenceStart) }
             suppressAutocorrectOnce = true
             lastAutocorrection = nil
         } else {
@@ -700,7 +700,7 @@ extension KeyboardViewController: SuggestionStripDelegate {
             lastAutocorrection = nil
         case .literal:
             if !engine.isKnown(context.currentWord, language: typingLanguage) {
-                lexicon.learn(context.currentWord)
+                lexicon.learn(context.currentWord, startsSentence: context.isSentenceStart)
             }
             addSpaceAfterSuggestion()
             learn(context.currentWord, after: context.previousWord)
@@ -783,6 +783,18 @@ extension KeyboardViewController: SettingsPanelDelegate {
         refresh()
     }
 
+    func settingsPanelLearnedWords(_ panel: SettingsPanelView) -> [String] { lexicon.taughtWords }
+
+    func settingsPanel(_ panel: SettingsPanelView, forget word: String) {
+        lexicon.forget(word)
+        lexicon.saveInBackground()
+        suggestionInput = nil
+        // It may have been put back a moment ago; that no longer counts.
+        suppressAutocorrectOnce = false
+        lastAutocorrection = nil
+        feedback.tick()
+    }
+
     func settingsPanelDidClose(_ panel: SettingsPanelView) {
         showSettings(false)
         loadSettings()
@@ -821,6 +833,7 @@ extension KeyboardViewController {
     var testKeysView: KeysView { keysView }
     var testFeedback: Feedback { feedback }
     var testTypingLanguage: KeyboardLanguage { typingLanguage }
+    var testLexicon: UserLexicon { lexicon }
     /// Waits for the word lists, which otherwise arrive a moment after the keyboard.
     func testLoadWords() { engine.lists = WordLists.loadNow(settings.languages) }
 }

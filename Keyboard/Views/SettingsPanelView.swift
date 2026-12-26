@@ -4,6 +4,9 @@ import KeyboardCore
 protocol SettingsPanelDelegate: AnyObject {
     func settingsPanelDidChange(_ panel: SettingsPanelView)
     func settingsPanelDidClose(_ panel: SettingsPanelView)
+    /// The words the user kept by undoing a correction.
+    func settingsPanelLearnedWords(_ panel: SettingsPanelView) -> [String]
+    func settingsPanel(_ panel: SettingsPanelView, forget word: String)
 }
 
 /// Settings inside the keyboard itself. These always work, also without
@@ -113,6 +116,8 @@ final class SettingsPanelView: UIView {
         note(status.fullAccess
              ? "Voel je niets? Zet ‘Systeemhaptiek’ aan in Instellingen › Geluiden en haptiek. Het klikgeluid volgt ‘Toetsenbordklikken’ daar."
              : "Haptiek en klikgeluid werken alleen met volledige toegang: iOS blokkeert trillen en geluid voor toetsenborden zonder.")
+
+        learnedWords()
 
         section("Verbinding met de app")
         let statusLabel = UILabel()
@@ -235,6 +240,36 @@ final class SettingsPanelView: UIView {
             self.delegate?.settingsPanelDidChange(self)
         }, for: .valueChanged)
         row(title, control: control)
+    }
+
+    /// More than this is no longer a list anyone reads, and every row costs memory.
+    private static let mostWords = 150
+
+    private func learnedWords() {
+        section("Geleerde woorden")
+        let words = delegate?.settingsPanelLearnedWords(self) ?? []
+        guard !words.isEmpty else {
+            note("Nog geen. Zet je een verbetering terug met backspace, dan onthoudt Correct jouw woord en verschijnt het hier.")
+            return
+        }
+        for word in words.prefix(SettingsPanelView.mostWords) {
+            let button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: "xmark"), for: .normal)
+            button.tintColor = theme.secondaryLabel
+            button.accessibilityLabel = "Vergeet \(word)"
+            button.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.settingsPanel(self, forget: word)
+                self.reload(theme: self.theme, status: self.status)
+            }, for: .touchUpInside)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 44),
+                button.heightAnchor.constraint(equalToConstant: 44)
+            ])
+            row(word, control: button)
+        }
+        let more = words.count - SettingsPanelView.mostWords
+        note((more > 0 ? "En nog \(more). " : "") + "Deze woorden verbetert Correct niet. Tik op ✕ om er een te vergeten. Ze blijven in het toetsenbord en worden met geen enkele app gedeeld.")
     }
 
     private func note(_ text: String) {
