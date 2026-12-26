@@ -576,12 +576,15 @@ final class KeyboardControllerTests: XCTestCase {
     func testKeysAreNeutralAndStandOutFromIOSBackground() {
         // Dark as measured on an iPhone (#222222); light is iOS's usual keyboard grey.
         for (theme, background) in [(Theme.dark, UIColor(white: 0x22 / 255, alpha: 1)), (Theme.light, UIColor(red: 0.82, green: 0.83, blue: 0.85, alpha: 1))] {
-            for color in [theme.key, theme.functionKey, theme.numberKey, theme.label, theme.functionLabel, theme.numberLabel, theme.secondaryLabel] {
+            for color in [theme.key, theme.functionKey, theme.numberKey, theme.label, theme.functionLabel, theme.numberLabel, theme.secondaryLabel, theme.accent, theme.keyPressed, theme.onAccent] {
                 var saturation: CGFloat = 1
                 color.getHue(nil, saturation: &saturation, brightness: nil, alpha: nil)
                 XCTAssertEqual(saturation, 0, accuracy: 0.01)
             }
             XCTAssertGreaterThan(contrast(theme.functionKey, background), 1.2)
+            // Grey on grey: a pressed key must still jump out between its neighbours.
+            XCTAssertGreaterThan(contrast(theme.keyPressed, theme.key), 3)
+            XCTAssertGreaterThan(contrast(theme.accent, theme.functionKey), 3)
             XCTAssertGreaterThan(contrast(theme.key, background), 1.4)
             XCTAssertGreaterThan(contrast(theme.key, background), contrast(theme.numberKey, background), "The number row should be calmer than the letters")
             for (text, key) in [(theme.label, theme.key), (theme.functionLabel, theme.functionKey), (theme.numberLabel, theme.numberKey),

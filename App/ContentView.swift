@@ -223,7 +223,7 @@ struct ContentView: View {
             Text("\(number)")
                 .font(.system(.footnote, design: .rounded).bold())
                 .frame(width: 22, height: 22)
-                .background(Circle().fill(Color.accentColor.opacity(0.15)))
+                .background(Circle().fill(Color.secondary.opacity(0.2)))
             Text(text).font(.subheadline)
         }
     }

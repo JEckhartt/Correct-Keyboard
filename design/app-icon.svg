@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Source of App/Assets.xcassets/AppIcon.appiconset/AppIcon.png. iOS rounds the corners itself. -->
+  <defs>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5A5A5A"/><stop offset="1" stop-color="#444444"/></linearGradient>
+    <linearGradient id="lit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DADADA"/><stop offset="1" stop-color="#B0B0B0"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="#1B1B1B"/>
+  <rect x="-88" y="57" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="-88" y="33" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="276" y="57" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="276" y="33" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="640" y="57" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="640" y="33" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="1004" y="57" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="1004" y="33" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="-14" y="381" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="-14" y="357" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="350" y="381" width="324" height="286" rx="90" fill="#6A6A6A"/>
+  <rect x="350" y="357" width="324" height="286" rx="90" fill="url(#lit)"/>
+  <rect x="714" y="381" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="714" y="357" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="-304" y="705" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="-304" y="681" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="60" y="705" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="60" y="681" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="424" y="705" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="424" y="681" width="324" height="286" rx="90" fill="url(#key)"/>
+  <rect x="788" y="705" width="324" height="286" rx="90" fill="#0C0C0C"/>
+  <rect x="788" y="681" width="324" height="286" rx="90" fill="url(#key)"/>
+</svg>

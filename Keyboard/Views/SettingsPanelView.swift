@@ -207,7 +207,7 @@ final class SettingsPanelView: UIView {
         let control = UISwitch()
         control.accessibilityLabel = title
         control.isOn = value
-        control.onTintColor = theme.accent
+        // Keeps iOS's own green: a grey switch looks switched off.
         control.addAction(UIAction { [weak self, weak control] _ in
             guard let self, let control else { return }
             onChange(control.isOn)

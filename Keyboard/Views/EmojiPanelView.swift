@@ -69,7 +69,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
     }
 
     private func tintCategories() {
-        categoryButtons.forEach { $0.tintColor = $0.isSelected ? theme.accent : theme.secondaryLabel }
+        categoryButtons.forEach { $0.tintColor = $0.isSelected ? theme.label : theme.secondaryLabel }
     }
 
     private func select(category index: Int) {

@@ -80,6 +80,7 @@ jobs:
           mkdir -p Payload
           cp -R build/Correct.xcarchive/Products/Applications/Correct.app Payload/
           test -d Payload/Correct.app/PlugIns/CorrectKeyboard.appex
+          ls Payload/Correct.app/AppIcon*.png
           # Fake-sign with the entitlements, so re-signing tools that keep an app's own
           # entitlements also give the keyboard the App Group (needed to share settings).
           codesign --force --sign - --entitlements Keyboard/CorrectKeyboard.entitlements Payload/Correct.app/PlugIns/CorrectKeyboard.appex
